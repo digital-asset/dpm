@@ -24,7 +24,7 @@ env:
 jobs:
   scan:
     if: github.event.pull_request.head.repo.fork == false
-    runs-on: digital-asset-dpm
+    runs-on: 0.30usd-04cpu-015gb-beta
     permissions:
       contents: write
       pull-requests: write
