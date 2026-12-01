@@ -133,7 +133,7 @@ jobs:
           report-title: 'Go Tests (Windows)'
 
   release-public:
-    runs-on: digital-asset-dpm
+    runs-on: 0.30usd-04cpu-015gb-beta
     needs:
       - windows
       - linux
@@ -157,7 +157,7 @@ jobs:
           gh_token: ${{ secrets.GITHUB_TOKEN }}
 
   release-public-unstable:
-    runs-on: digital-asset-dpm
+    runs-on: 0.30usd-04cpu-015gb-beta
     needs:
       - windows
       - linux
