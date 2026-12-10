@@ -1,6 +1,7 @@
 package gitpuller
 
 import (
+	"bufio"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -102,84 +103,67 @@ func (p *GitDarPuller) PullDar(ctx context.Context, dep *damlpackage.ParsedDarDe
 		return p.pullReleaseDar(ctx, dep)
 	}
 
-	if !gitparse.GitRefIsMutable(dep.Git.Ref) {
-		cachedDar, err := p.config.CachePathForGitDependency(dep.Git.CloneURL, dep.Git.DarPath, dep.Git.Ref)
-		if err != nil {
-			return nil, err
-		}
-		if DarIsCached(p.config, dep) {
-			digest, err := fileDigest(cachedDar)
-			if err != nil {
-				return nil, err
-			}
-			return &PulledGitDar{
-				ResolvedRef: dep.Git.Ref,
-				DarFilePath: cachedDar,
-				Digest:      digest,
-			}, nil
+	commitSHA := dep.Git.Ref
+	mutable := gitparse.GitRefIsMutable(dep.Git.Ref)
+	if !mutable {
+		if pulled, err := p.cachedDar(dep, commitSHA); pulled != nil || err != nil {
+			return pulled, err
 		}
 	}
 
 	_, _ = fmt.Fprintf(os.Stderr, "Resolving git dependency: fetching %s\n", gitparse.DescribeGitFetch(dep.Git))
 
-	cloneURL := dep.Git.CloneURL.String()
-	workBase, err := p.config.GitWorkPathForRepo(dep.Git.CloneURL)
+	if mutable {
+		var err error
+		commitSHA, err = resolveRemoteCommit(ctx, dep.Git.CloneURL.String(), dep.Git.Ref)
+		if err != nil {
+			return nil, fetchFailedError(dep, err)
+		}
+		if pulled, err := p.cachedDar(dep, commitSHA); pulled != nil || err != nil {
+			return pulled, err
+		}
+	}
+
+	contents, commitSHA, err := p.openDar(ctx, dep, commitSHA)
 	if err != nil {
 		return nil, err
 	}
+	defer func() { _ = contents.Close() }()
 
-	if err := utils.EnsureDirs(workBase); err != nil {
-		return nil, err
-	}
+	return p.storeDar(dep, commitSHA, contents)
+}
 
-	unlock, err := lockRepo(ctx, workBase)
-	if err != nil {
-		return nil, err
-	}
-	defer unlock()
-
-	repo, commitSHA, err := p.cloneOrOpen(ctx, workBase, cloneURL, dep.Git.Ref)
-	if err != nil {
-		return nil, fmt.Errorf("failed to fetch git repository %s (ref %q): %w", cloneURL, dep.Git.Ref, err)
-	}
-
-	worktree, err := repo.Worktree()
-	if err != nil {
-		return nil, err
-	}
-
-	sourceDar, err := gitparse.JoinRepoRelativeDarPath(worktree.Filesystem.Root(), dep.Git.DarPath)
-	if err != nil {
-		return nil, fmt.Errorf("git dependency %q: %w", dep.Git.DarPath, err)
-	}
-	if err := damlpackage.RejectSymlinkOutsideRoot(worktree.Filesystem.Root(), sourceDar); err != nil {
-		return nil, fmt.Errorf("git dependency %q: %w", dep.Git.DarPath, err)
-	}
-	info, err := os.Stat(sourceDar)
-	if err != nil {
-		return nil, fmt.Errorf(
-			"dar file %q not found at commit %s in %s: %w; ensure the repository contains a pre-built .dar at that path",
-			dep.Git.DarPath, commitSHA, cloneURL, err,
-		)
-	}
-	if info.IsDir() {
-		return nil, fmt.Errorf("dar path %q at commit %s in %s is a directory, expected a .dar file", dep.Git.DarPath, commitSHA, cloneURL)
-	}
-	if info.Size() == 0 {
-		return nil, fmt.Errorf(
-			"dar file %q at commit %s in %s is empty; ensure the repository contains a non-empty pre-built .dar at that path",
-			dep.Git.DarPath, commitSHA, cloneURL,
-		)
-	}
-
+// cachedDar returns the .dar of dep at a commit if it is already cached, or nil.
+func (p *GitDarPuller) cachedDar(dep *damlpackage.ParsedDarDependency, commitSHA string) (*PulledGitDar, error) {
 	cachedDar, err := p.config.CachePathForGitDependency(dep.Git.CloneURL, dep.Git.DarPath, commitSHA)
 	if err != nil {
 		return nil, err
 	}
-	if err := utils.EnsureDirs(filepath.Dir(cachedDar)); err != nil {
+	if !DarIsCached(p.config, dep.WithGitRef(commitSHA)) {
+		return nil, nil
+	}
+	digest, err := fileDigest(cachedDar)
+	if err != nil {
 		return nil, err
 	}
-	if err := utils.AtomicCopyFile(sourceDar, cachedDar); err != nil {
+	return &PulledGitDar{ResolvedRef: commitSHA, DarFilePath: cachedDar, Digest: digest}, nil
+}
+
+// storeDar caches contents as the .dar of dep at a commit.
+func (p *GitDarPuller) storeDar(dep *damlpackage.ParsedDarDependency, commitSHA string, contents io.Reader) (*PulledGitDar, error) {
+	cachedDar, err := p.config.CachePathForGitDependency(dep.Git.CloneURL, dep.Git.DarPath, commitSHA)
+	if err != nil {
+		return nil, err
+	}
+
+	buffered := bufio.NewReader(contents)
+	if _, err := buffered.Peek(1); errors.Is(err, io.EOF) {
+		return nil, fmt.Errorf(
+			"dar file %q at commit %s in %s is empty; ensure the repository contains a non-empty pre-built .dar at that path",
+			dep.Git.DarPath, commitSHA, dep.Git.CloneURL,
+		)
+	}
+	if err := utils.AtomicWriteFile(cachedDar, buffered); err != nil {
 		return nil, fmt.Errorf("failed to cache dar from git: %w", err)
 	}
 
@@ -187,12 +171,109 @@ func (p *GitDarPuller) PullDar(ctx context.Context, dep *damlpackage.ParsedDarDe
 	if err != nil {
 		return nil, err
 	}
+	return &PulledGitDar{ResolvedRef: commitSHA, DarFilePath: cachedDar, Digest: digest}, nil
+}
 
-	return &PulledGitDar{
-		ResolvedRef: commitSHA,
-		DarFilePath: cachedDar,
-		Digest:      digest,
-	}, nil
+// openDar opens the .dar of dep at a commit, cloning the repository only if it
+// can't be fetched on its own. It returns the commit the contents are from: a
+// clone resolves a branch or tag again, so it may have moved since.
+func (p *GitDarPuller) openDar(ctx context.Context, dep *damlpackage.ParsedDarDependency, commitSHA string) (io.ReadCloser, string, error) {
+	contents, err := fetchDarOnly(ctx, dep, commitSHA)
+	if err == nil {
+		return contents, commitSHA, nil
+	}
+	if ctx.Err() != nil {
+		return nil, "", fetchFailedError(dep, ctx.Err())
+	}
+	var cloneRequired *cloneRequiredError
+	if !errors.As(err, &cloneRequired) {
+		return nil, "", err
+	}
+	if !errors.Is(err, errPartialFetchUnsupported) {
+		_, _ = fmt.Fprintf(os.Stderr, "Couldn't fetch only the dar file, cloning the repository instead: %v\n", err)
+	}
+	return p.openDarFromClone(ctx, dep)
+}
+
+// openDarFromClone opens the .dar of dep in a clone of the repository, and returns
+// the commit it is from. The clone stays locked until the file is closed.
+func (p *GitDarPuller) openDarFromClone(ctx context.Context, dep *damlpackage.ParsedDarDependency) (_ io.ReadCloser, _ string, err error) {
+	workBase, err := p.config.GitWorkPathForRepo(dep.Git.CloneURL)
+	if err != nil {
+		return nil, "", err
+	}
+	if err := utils.EnsureDirs(workBase); err != nil {
+		return nil, "", err
+	}
+
+	unlock, err := lockRepo(ctx, workBase)
+	if err != nil {
+		return nil, "", err
+	}
+	defer func() {
+		if err != nil {
+			unlock()
+		}
+	}()
+
+	repo, commitSHA, err := p.cloneOrOpen(ctx, workBase, dep.Git.CloneURL.String(), dep.Git.Ref)
+	if err != nil {
+		return nil, "", fetchFailedError(dep, err)
+	}
+	worktree, err := repo.Worktree()
+	if err != nil {
+		return nil, "", err
+	}
+
+	sourceDar, err := gitparse.JoinRepoRelativeDarPath(worktree.Filesystem.Root(), dep.Git.DarPath)
+	if err != nil {
+		return nil, "", fmt.Errorf("git dependency %q: %w", dep.Git.DarPath, err)
+	}
+	if _, err := os.Lstat(sourceDar); errors.Is(err, os.ErrNotExist) {
+		return nil, "", darNotFoundError(dep, commitSHA)
+	}
+	if err := damlpackage.RejectSymlinkOutsideRoot(worktree.Filesystem.Root(), sourceDar); err != nil {
+		return nil, "", fmt.Errorf("git dependency %q: %w", dep.Git.DarPath, err)
+	}
+	info, err := os.Stat(sourceDar)
+	if err != nil {
+		return nil, "", err
+	}
+	if info.IsDir() {
+		return nil, "", darIsDirectoryError(dep, commitSHA)
+	}
+
+	file, err := os.Open(sourceDar)
+	if err != nil {
+		return nil, "", err
+	}
+	return &lockedFile{File: file, unlock: unlock}, commitSHA, nil
+}
+
+// lockedFile releases the lock on the clone it is part of when it is closed.
+type lockedFile struct {
+	*os.File
+	unlock func()
+}
+
+func (f *lockedFile) Close() error {
+	defer f.unlock()
+	return f.File.Close()
+}
+
+func fetchFailedError(dep *damlpackage.ParsedDarDependency, err error) error {
+	return fmt.Errorf("failed to fetch git repository %s (ref %q): %w", dep.Git.CloneURL, dep.Git.Ref, err)
+}
+
+func darNotFoundError(dep *damlpackage.ParsedDarDependency, commitSHA string) error {
+	return fmt.Errorf(
+		"dar file %q not found at commit %s in %s; ensure the repository contains a pre-built .dar at that path",
+		dep.Git.DarPath, commitSHA, dep.Git.CloneURL,
+	)
+}
+
+func darIsDirectoryError(dep *damlpackage.ParsedDarDependency, commitSHA string) error {
+	return fmt.Errorf("dar path %q at commit %s in %s is a directory, expected a .dar file", dep.Git.DarPath, commitSHA, dep.Git.CloneURL)
 }
 
 func (p *GitDarPuller) pullReleaseDar(ctx context.Context, dep *damlpackage.ParsedDarDependency) (*PulledGitDar, error) {
@@ -323,6 +404,45 @@ func (p *GitDarPuller) cloneOrOpen(ctx context.Context, workBase, cloneURL, ref 
 	}
 
 	return repo, commitSHA, nil
+}
+
+// resolveRemoteCommit returns the commit a remote branch or tag points at (like
+// git ls-remote). A tag wins over a branch of the same name, as it does when
+// resolveCommit resolves the name in a clone. HEAD is the remote's default branch.
+func resolveRemoteCommit(ctx context.Context, cloneURL, ref string) (string, error) {
+	remote := git.NewRemote(memory.NewStorage(), &config.RemoteConfig{
+		Name: "origin",
+		URLs: []string{cloneURL},
+	})
+
+	refs, err := remote.ListContext(ctx, &git.ListOptions{PeelingOption: git.AppendPeeled})
+	if err != nil {
+		return "", fmt.Errorf("couldn't list remote refs for %q: %w", ref, err)
+	}
+	byName := make(map[plumbing.ReferenceName]*plumbing.Reference, len(refs))
+	for _, r := range refs {
+		byName[r.Name()] = r
+	}
+
+	// an annotated tag is listed twice: the tag object, and the commit it points at as "<tag>^{}"
+	candidates := []plumbing.ReferenceName{
+		plumbing.ReferenceName(plumbing.NewTagReferenceName(ref).String() + "^{}"),
+		plumbing.NewTagReferenceName(ref),
+		plumbing.NewBranchReferenceName(ref),
+	}
+	if ref == "HEAD" {
+		candidates = []plumbing.ReferenceName{plumbing.HEAD}
+	}
+	for _, name := range candidates {
+		r, ok := byName[name]
+		if ok && r.Type() == plumbing.SymbolicReference {
+			r, ok = byName[r.Target()]
+		}
+		if ok && r.Type() == plumbing.HashReference {
+			return r.Hash().String(), nil
+		}
+	}
+	return "", fmt.Errorf("couldn't find remote ref %q as branch or tag", ref)
 }
 
 // resolveRefType classifies a remote ref as a branch or tag (like git ls-remote).

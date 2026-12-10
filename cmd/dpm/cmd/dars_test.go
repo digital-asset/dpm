@@ -294,6 +294,42 @@ dependencies:
 	})
 }
 
+func (suite *MainSuite) TestInstallOfGitDarWithoutCloning() {
+	t := suite.T()
+	t.Setenv("DPM_TEST_ALLOW_FILE_GIT", "true")
+
+	config := testutil.MkConfig(t)
+	cloneURL := testutil.InitGitRepo(t, "packages/foo.dar", []byte("fake git dar contents"))
+	testutil.AllowPartialFetch(t, cloneURL)
+	gitDep := "git:" + cloneURL + "#main?path=packages/foo.dar"
+
+	projectDir := testutil.ActivateDamlYamlForTest(t, fmt.Sprintf(`
+dependencies:
+  - %s
+`, gitDep))
+
+	require.NoError(t, createStdTestRootCmd(t, "install", "package").Execute())
+
+	pkg, err := damlpackage.Read(filepath.Join(projectDir, "daml.yaml"))
+	require.NoError(t, err)
+	dep := lo.Values(pkg.ParsedDarDependencies.Dependencies)[0]
+	assert.False(t, gitparse.GitRefIsMutable(dep.Git.Ref), "expected commit SHA pin in yaml ref")
+
+	cachedDar, err := config.CachePathForGitDependency(dep.Git.CloneURL, dep.Git.DarPath, dep.Git.Ref)
+	require.NoError(t, err)
+	contents, err := os.ReadFile(cachedDar)
+	require.NoError(t, err)
+	assert.Equal(t, "fake git dar contents", string(contents))
+
+	workBase, err := config.GitWorkPathForRepo(dep.Git.CloneURL)
+	require.NoError(t, err)
+	assert.NoDirExists(t, filepath.Join(workBase, "repo"), "the repository must not be cloned")
+
+	output := runResolveCommand(t)
+	assert.Equal(t, []string{cachedDar}, lo.Values(output.Packages)[0].GetResolvedDependencies())
+	require.NoError(t, createStdTestRootCmd(t, "update", "--check").Execute())
+}
+
 func (suite *MainSuite) TestInstallGitDarWithCommitPinInYaml() {
 	t := suite.T()
 	t.Setenv("DPM_TEST_ALLOW_FILE_GIT", "true")
