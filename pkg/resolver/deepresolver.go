@@ -125,6 +125,9 @@ func (d *DeepResolver) resolvePackageAndDars(ctx context.Context, absPath string
 		return nil, err
 	}
 
+	if err := lock.LocateGitDars(d.config); err != nil {
+		return nil, err
+	}
 	applyLockedDars(result.ShallowResolution, lock)
 
 	return result.ShallowResolution, nil
@@ -251,7 +254,10 @@ func (d *DeepResolver) resolveDar(dar *damlpackage.ParsedDarDependency) ([]strin
 					gitReleaseBaseLine(dar),
 				))
 			}
-			if !gitpuller.DarIsCached(d.config, dar) {
+			if err := gitpuller.CheckCachedDar(d.config, dar); err != nil {
+				if errors.Is(err, gitpuller.ErrCachedDarUnverified) {
+					return nil, unverifiedGitDarError(dar, err)
+				}
 				return nil, resolutionerrors.NewDarNotInstalled(fmt.Errorf("%s is not installed", missingDarLabel(dar)))
 			}
 			cachedDar, err := d.config.CachePathForGitRelease(dar.Git.CloneURL, dar.Git.Ref, dar.Git.DarPath)
@@ -270,7 +276,10 @@ func (d *DeepResolver) resolveDar(dar *damlpackage.ParsedDarDependency) ([]strin
 				gitparse.FormatGitYamlLine(dar.Git),
 			))
 		}
-		if !gitpuller.DarIsCached(d.config, dar) {
+		if err := gitpuller.CheckCachedDar(d.config, dar); err != nil {
+			if errors.Is(err, gitpuller.ErrCachedDarUnverified) {
+				return nil, unverifiedGitDarError(dar, err)
+			}
 			return nil, resolutionerrors.NewDarNotInstalled(fmt.Errorf(
 				"%s is not installed. Run 'dpm install package' or 'dpm update'",
 				gitparse.FormatGitYamlLine(dar.Git),

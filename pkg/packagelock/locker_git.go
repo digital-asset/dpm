@@ -14,15 +14,19 @@ import (
 // A key is ambiguous when that path has more than one locked commit, or when
 // daml.yaml declares more than one ref that would reuse the only commit.
 // Ambiguous keys are not reused.
+//
+// digests maps gitDigestKey of each locked git .dar to its locked digest.
 type gitPinReuse struct {
 	pins      map[string]string
 	ambiguous map[string]struct{}
+	digests   map[string]string
 }
 
 func newGitPinReuse() gitPinReuse {
 	return gitPinReuse{
 		pins:      map[string]string{},
 		ambiguous: map[string]struct{}{},
+		digests:   map[string]string{},
 	}
 }
 
@@ -48,6 +52,9 @@ func gitPinsFromLock(lock *PackageLock) gitPinReuse {
 	for _, d := range lock.Dars {
 		if d == nil || d.URI == nil || d.URI.Scheme != "git" {
 			continue
+		}
+		if d.Digest != "" {
+			reuse.digests[gitDigestKey(d.URI)] = d.Digest
 		}
 		ref := gitparse.GitRefFromURI(d.URI)
 		if gitparse.GitRefIsMutable(ref) {
@@ -148,7 +155,13 @@ func (l *Locker) resolveGitDar(ctx context.Context, d *Dar, reuse gitPinReuse) e
 	if err != nil {
 		return err
 	}
-	pulled, err := gitpuller.New(l.config).PullDar(ctx, dep)
+	var lockedDigest string
+	if dep.Git.Release || !gitparse.GitRefIsMutable(dep.Git.Ref) {
+		if locked, err := gitparse.PinnedGitURI(dep.FullUrl, dep.Git, dep.Git.Ref); err == nil {
+			lockedDigest = reuse.digests[gitDigestKey(locked)]
+		}
+	}
+	pulled, err := gitpuller.New(l.config).PullDarExpecting(ctx, dep, lockedDigest)
 	if err != nil {
 		return err
 	}

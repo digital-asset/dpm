@@ -88,7 +88,7 @@ func requireDar(t *testing.T, pulled *PulledGitDar, contents string) {
 	got, err := os.ReadFile(pulled.DarFilePath)
 	require.NoError(t, err)
 	assert.Equal(t, contents, string(got))
-	digest, err := fileDigest(pulled.DarFilePath)
+	digest, err := verifyCachedDar(pulled.DarFilePath)
 	require.NoError(t, err)
 	assert.Equal(t, pulled.Digest, digest)
 }
@@ -280,6 +280,23 @@ func TestGitDarPuller_clonesWhenPartialFetchIsNotServed(t *testing.T) {
 	}
 }
 
+func TestGitDarPuller_partialFetchRefetchesTamperedDar(t *testing.T) {
+	repo := newTestRepo(t, true)
+	commit := repo.commit(map[string]string{"loyalty.dar": "dar contents"})
+	config := newTestConfig(t)
+	dep := repo.dep(commit.String(), "loyalty.dar")
+
+	pulled, err := New(config).PullDar(t.Context(), dep)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(pulled.DarFilePath, []byte("tampered"), 0o644))
+
+	pulledAgain, err := New(config).PullDar(t.Context(), dep)
+	require.NoError(t, err)
+
+	requireDar(t, pulledAgain, "dar contents")
+	assert.False(t, repoWasCloned(t, config, dep))
+}
+
 // The trees of the commit say whether the dar path is usable, so these fail
 // without cloning the repository.
 func TestGitDarPuller_partialFetchRejectsUnusablePaths(t *testing.T) {
@@ -372,12 +389,18 @@ func TestGitDarPuller_rejectsPathOutsideRepo(t *testing.T) {
 
 // Cloning can't fix these, so they are reported without trying.
 func TestGitDarPuller_partialFetchDoesNotCloneOnFinalErrors(t *testing.T) {
-	requireNoCloneAttempt := func(t *testing.T, config *assistantconfig.Config, dep *damlpackage.ParsedDarDependency) {
+	// an attempt to clone either leaves a repository in the clone directory or, when it
+	// fails, removes the directory
+	expectNoCloneAttempt := func(t *testing.T, config *assistantconfig.Config, dep *damlpackage.ParsedDarDependency) {
 		t.Helper()
-		// created before cloning, and left in place by a clone that fails
 		workBase, err := config.GitWorkPathForRepo(dep.Git.CloneURL)
 		require.NoError(t, err)
-		assert.NoDirExists(t, workBase, "cloning must not be attempted")
+		cloneDir := filepath.Join(workBase, "repo")
+		require.NoError(t, os.MkdirAll(cloneDir, 0o755))
+		t.Cleanup(func() {
+			assert.DirExists(t, cloneDir, "cloning must not be attempted")
+			assert.NoDirExists(t, filepath.Join(cloneDir, ".git"), "cloning must not be attempted")
+		})
 	}
 
 	t.Run("cache is not writable", func(t *testing.T) {
@@ -385,6 +408,7 @@ func TestGitDarPuller_partialFetchDoesNotCloneOnFinalErrors(t *testing.T) {
 		commit := repo.commit(map[string]string{"dars/loyalty.dar": "dar contents"})
 		config := newTestConfig(t)
 		dep := repo.dep(commit.String(), "dars/loyalty.dar")
+		expectNoCloneAttempt(t, config, dep)
 
 		cachedDar, err := config.CachePathForGitDependency(dep.Git.CloneURL, dep.Git.DarPath, commit.String())
 		require.NoError(t, err)
@@ -394,7 +418,6 @@ func TestGitDarPuller_partialFetchDoesNotCloneOnFinalErrors(t *testing.T) {
 
 		_, err = New(config).PullDar(t.Context(), dep)
 		require.ErrorContains(t, err, "failed to cache dar from git")
-		requireNoCloneAttempt(t, config, dep)
 	})
 
 	for name, ref := range map[string]string{"branch": "main", "pinned commit": strings.Repeat("a", 40)} {
@@ -403,11 +426,11 @@ func TestGitDarPuller_partialFetchDoesNotCloneOnFinalErrors(t *testing.T) {
 			require.NoError(t, os.RemoveAll(filepath.Join(repo.dir, ".git")))
 			config := newTestConfig(t)
 			dep := repo.dep(ref, "loyalty.dar")
+			expectNoCloneAttempt(t, config, dep)
 
 			_, err := New(config).PullDar(t.Context(), dep)
 			require.ErrorIs(t, err, transport.ErrRepositoryNotFound)
 			require.ErrorContains(t, err, "failed to fetch git repository")
-			requireNoCloneAttempt(t, config, dep)
 		})
 	}
 }

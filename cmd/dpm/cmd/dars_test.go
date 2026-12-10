@@ -330,6 +330,55 @@ dependencies:
 	require.NoError(t, createStdTestRootCmd(t, "update", "--check").Execute())
 }
 
+func (suite *MainSuite) TestInstallAndResolveVerifyCachedGitDar() {
+	t := suite.T()
+	t.Setenv("DPM_TEST_ALLOW_FILE_GIT", "true")
+
+	config := testutil.MkConfig(t)
+	const darContents = "fake git dar contents"
+	cloneURL := testutil.InitGitRepo(t, "packages/foo.dar", []byte(darContents))
+
+	projectDir := testutil.ActivateDamlYamlForTest(t, fmt.Sprintf(`
+data-dependencies:
+  - git:%s#main?path=packages/foo.dar
+`, cloneURL))
+
+	require.NoError(t, createStdTestRootCmd(t, "install", "package").Execute())
+
+	pkg, err := damlpackage.Read(filepath.Join(projectDir, "daml.yaml"))
+	require.NoError(t, err)
+	dep := lo.Values(pkg.ParsedDarDependencies.DataDependencies)[0]
+	cached, err := config.CachePathForGitDependency(dep.Git.CloneURL, dep.Git.DarPath, dep.Git.Ref)
+	require.NoError(t, err)
+	assert.FileExists(t, cached+".digest")
+
+	for name, corrupt := range map[string]func() error{
+		"tampered dar":            func() error { return os.WriteFile(cached, []byte("tampered"), 0o644) },
+		"dar without digest file": func() error { return os.Remove(cached + ".digest") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.NoError(t, corrupt())
+
+			// resolution is what `dpm build` runs: it must refuse the dar, not hand it to the compiler
+			res := lo.Values(runResolveCommand(t).Packages)[0]
+			require.NotEmpty(t, res.Errors)
+			assert.Contains(t, res.Errors[0].Error(), "recorded digest")
+			assert.Contains(t, res.Errors[0].Error(), "dpm install package")
+			assert.Error(t, createStdTestRootCmd(t, "update", "--check").Execute())
+
+			require.NoError(t, createStdTestRootCmd(t, "install", "package").Execute())
+
+			got, err := os.ReadFile(cached)
+			require.NoError(t, err)
+			assert.Equal(t, darContents, string(got))
+			res = lo.Values(runResolveCommand(t).Packages)[0]
+			assert.Empty(t, res.Errors)
+			assert.Equal(t, []string{cached}, res.GetResolvedDataDependencies())
+			require.NoError(t, createStdTestRootCmd(t, "update", "--check").Execute())
+		})
+	}
+}
+
 func (suite *MainSuite) TestInstallGitDarWithCommitPinInYaml() {
 	t := suite.T()
 	t.Setenv("DPM_TEST_ALLOW_FILE_GIT", "true")
