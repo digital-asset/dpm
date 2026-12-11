@@ -2,11 +2,17 @@ package packagelock
 
 import (
 	"context"
+	"net/url"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"daml.com/x/assistant/pkg/assistantconfig"
 	"daml.com/x/assistant/pkg/damlpackage"
 	"daml.com/x/assistant/pkg/gitparse"
+	"daml.com/x/assistant/pkg/gitpuller"
+	"daml.com/x/assistant/pkg/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -167,6 +173,115 @@ func TestResolveGitDar_rejectsAmbiguousPinBeforeFetch(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "pin each ref to a commit SHA in daml.yaml")
 	assert.Equal(t, "main", main.Git.Ref)
+}
+
+func TestLocateGitDars(t *testing.T) {
+	const releaseLine = "git:github.com/org/repo?release=pkg@1.0.0&asset=pkg-1.0.0.dar"
+
+	for name, raw := range map[string]string{"path": fooLine, "release": releaseLine} {
+		t.Run(name, func(t *testing.T) {
+			config, err := assistantconfig.GetWithCustomDamlHome(t.TempDir())
+			require.NoError(t, err)
+			dep := gitDep(t, raw)
+			if !dep.Git.Release {
+				dep = dep.WithGitRef(shaMain)
+			}
+			uri, err := gitparse.PinnedGitURI(dep.FullUrl, dep.Git, dep.Git.Ref)
+			require.NoError(t, err)
+			darPath, err := gitpuller.CachedDarPath(config, dep.Git)
+			require.NoError(t, err)
+			digest, err := gitpuller.StoreDar(darPath, strings.NewReader("dar contents"))
+			require.NoError(t, err)
+
+			ociURI, err := url.Parse("oci://example.com/foo/bar:1.0.0")
+			require.NoError(t, err)
+			oci := &Dar{URI: ociURI, Path: "not-touched"}
+			withoutDigest := lockedDar(t, barLine, shaMain)
+			locked := &Dar{URI: uri, Digest: digest, Path: "/home/someone/else/.dpm/cache/git/foo.dar"}
+			lock := &PackageLock{Dars: []*Dar{oci, withoutDigest, locked}}
+
+			require.NoError(t, lock.LocateGitDars(config))
+			assert.Equal(t, darPath, locked.Path, "the path of another machine is replaced")
+			assert.Equal(t, "not-touched", oci.Path)
+			assert.NotEmpty(t, withoutDigest.Path)
+
+			require.NoError(t, os.WriteFile(darPath, []byte("tampered"), 0o644))
+			tampered, err := gitpuller.FileDigest(darPath)
+			require.NoError(t, err)
+			err = lock.LocateGitDars(config)
+			require.Error(t, err)
+			for _, want := range []string{uri.String(), digest, tampered, darPath, gitpuller.DigestFile(darPath), "dpm install package", "dpm versions --active"} {
+				assert.Contains(t, err.Error(), want)
+			}
+
+			require.NoError(t, os.Remove(darPath))
+			err = lock.LocateGitDars(config)
+			require.ErrorContains(t, err, "not installed")
+			assert.Contains(t, err.Error(), "dpm install package")
+			assert.Contains(t, err.Error(), "dpm versions --active")
+		})
+	}
+}
+
+// The locked URI comes from a file, so it must not reach outside of the cache.
+func TestLocateGitDars_rejectsUnusableURI(t *testing.T) {
+	config, err := assistantconfig.GetWithCustomDamlHome(t.TempDir())
+	require.NoError(t, err)
+
+	for _, raw := range []string{
+		"git://github.com/org/repo?path=foo.dar",
+		"git://github.com/org/repo@" + shaMain,
+		"git://github.com/org/repo@" + shaMain + "?path=..%2F..%2Ffoo.dar",
+		"git://github.com/org/..@" + shaMain + "?path=foo.dar",
+		"git://github.com/org/repo@..%2F..?path=foo.dar",
+	} {
+		uri, err := url.Parse(raw)
+		require.NoError(t, err)
+		lock := &PackageLock{Dars: []*Dar{{URI: uri, Path: "/etc/passwd"}}}
+		assert.ErrorContains(t, lock.LocateGitDars(config), raw)
+	}
+}
+
+func TestResolveGitDar_checksLockedDigest(t *testing.T) {
+	t.Setenv("DPM_TEST_ALLOW_FILE_GIT", "true")
+
+	const darContents = "fake dar contents"
+	cloneURL := testutil.InitGitRepo(t, "packages/foo.dar", []byte(darContents))
+	main := gitDep(t, "git:"+cloneURL+"#main?path=packages/foo.dar")
+
+	config, err := assistantconfig.GetWithCustomDamlHome(t.TempDir())
+	require.NoError(t, err)
+	require.NoError(t, config.EnsureDirs())
+	locker := New(config, Regular)
+
+	first := gitDar(main)
+	require.NoError(t, locker.resolveGitDar(t.Context(), first, newGitPinReuse()))
+	require.True(t, strings.HasPrefix(first.Digest, "sha256:"))
+	lock := &PackageLock{Dars: []*Dar{first}}
+
+	t.Run("replaces a cached dar that differs from the lock", func(t *testing.T) {
+		_, err := gitpuller.StoreDar(first.Path, strings.NewReader("tampered"))
+		require.NoError(t, err)
+
+		again := gitDar(main)
+		require.NoError(t, locker.resolveGitDar(t.Context(), again, gitPinReuseFrom(lock, []*Dar{again})))
+		assert.Equal(t, first.Digest, again.Digest)
+		got, err := os.ReadFile(again.Path)
+		require.NoError(t, err)
+		assert.Equal(t, darContents, string(got))
+	})
+
+	t.Run("fails when the fetched dar differs from the lock", func(t *testing.T) {
+		wrong := "sha256:" + strings.Repeat("0", 64)
+		stale := &PackageLock{Dars: []*Dar{{URI: first.URI, Path: first.Path, Digest: wrong}}}
+
+		again := gitDar(main)
+		err := locker.resolveGitDar(t.Context(), again, gitPinReuseFrom(stale, []*Dar{again}))
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "packages/foo.dar")
+		assert.Contains(t, err.Error(), wrong)
+		assert.Contains(t, err.Error(), first.Digest)
+	})
 }
 
 func gitPinReuseFrom(lock *PackageLock, expected []*Dar) gitPinReuse {

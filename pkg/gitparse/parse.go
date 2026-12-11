@@ -212,6 +212,49 @@ func GitRefFromURI(u *url.URL) string {
 	return ref
 }
 
+// GitSourceFromURI returns the git source that a canonical or pinned git:// URI
+// identifies. Its clone URL is always https.
+func GitSourceFromURI(u *url.URL) (GitSource, error) {
+	if u == nil || u.Scheme != "git" {
+		return GitSource{}, fmt.Errorf("not a git dependency")
+	}
+	asset := u.Query().Get("asset")
+	release := asset != ""
+
+	// work on the escaped path, so that a ref is unescaped only once
+	p := strings.TrimPrefix(u.EscapedPath(), "/")
+	at := strings.LastIndex(p, "@")
+	if release {
+		// a release tag may contain "@", but a GitHub repository may not
+		at = strings.Index(p, "@")
+	}
+	if at < 0 {
+		return GitSource{}, fmt.Errorf("git uri %q has no ref", u.String())
+	}
+	repoPath, err := url.PathUnescape(p[:at])
+	if err != nil {
+		return GitSource{}, fmt.Errorf("git uri %q: %w", u.String(), err)
+	}
+	ref, err := url.PathUnescape(p[at+1:])
+	if err != nil {
+		return GitSource{}, fmt.Errorf("git uri %q: %w", u.String(), err)
+	}
+
+	darPath := asset
+	if !release {
+		darPath = u.Query().Get("path")
+	}
+	if repoPath == "" || ref == "" || darPath == "" {
+		return GitSource{}, fmt.Errorf("git uri %q must have a repository, a ref and a .dar path", u.String())
+	}
+	return GitSource{
+		CloneURL: &url.URL{Scheme: "https", Host: u.Host, Path: "/" + repoPath},
+		Ref:      ref,
+		DarPath:  darPath,
+		Release:  release,
+	}, nil
+}
+
 // PinnedGitURI returns a lockfile URI with the resolved ref (commit SHA for repo deps, release tag for release deps).
 func PinnedGitURI(fullURL *url.URL, git GitSource, resolvedRef string) (*url.URL, error) {
 	if fullURL == nil || fullURL.Scheme != "git" {
