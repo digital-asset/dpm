@@ -23,18 +23,34 @@ import (
 var ErrNoActiveSdk = fmt.Errorf("no SDK version is active")
 
 func Cmd(config *assistantconfig.Config) *cobra.Command {
-	var all, activeOnly bool
+	var all, activeOnly, showComponents bool
 	var output string
 
 	cmd := &cobra.Command{
-		Use:   string(builtincommand.Version),
+		Use:   string(builtincommand.Version) + " [version-or-tag]",
 		Short: "show sdk versions",
 		Long: `show sdk versions
 
 	note that the active version in the output may or may not be installed.
+
+Use --show-components <version-or-tag> to inspect the current platform's SDK
+manifest as JSON without installing the SDK. This may cache OCI metadata.
 `,
 		Aliases: []string{string(builtincommand.Versions)},
+		Args: func(cmd *cobra.Command, args []string) error {
+			if showComponents {
+				return cobra.ExactArgs(1)(cmd, args)
+			}
+			return cobra.NoArgs(cmd, args)
+		},
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if showComponents {
+				if cmd.Flags().Changed("output") && output != "json" {
+					return fmt.Errorf("--show-components supports only json output")
+				}
+				cmd.SilenceUsage = true
+				return showSdkComponents(cmd, config, args[0])
+			}
 			var activeVersion *semver.Version
 			installedVersions := []*semver.Version{}
 			remoteVersions := map[*semver.Version][]string{}
@@ -122,6 +138,9 @@ func Cmd(config *assistantconfig.Config) *cobra.Command {
 	cmd.Flags().BoolVarP(&activeOnly, "active", "s", false, "display the active sdk version only")
 	cmd.Flags().BoolVarP(&all, "all", "A", false, "display remote versions")
 	cmd.Flags().StringVarP(&output, "output", "o", "table", "output format: json, table")
+	cmd.Flags().BoolVar(&showComponents, "show-components", false, "show an SDK version or tag's components as JSON without installing it (current platform)")
+	cmd.MarkFlagsMutuallyExclusive("show-components", "all")
+	cmd.MarkFlagsMutuallyExclusive("show-components", "active")
 	return cmd
 }
 
