@@ -58,7 +58,7 @@ func (p *LocalOciPuller) pull(ctx context.Context, repo, tag, destPath string, p
 	if err != nil {
 		return nil, err
 	}
-	src, err := ocicache.CachedTarget(target, p.config.OciLayoutCache)
+	src, err := ocicache.InstallTarget(target, p.config.OciLayoutCache)
 	if err != nil {
 		return nil, err
 	}
@@ -107,7 +107,7 @@ func (p *LocalOciPuller) GetManifest(ctx context.Context, compRepo string, tag s
 		return nil, err
 	}
 
-	src, err := ocicache.CachedTarget(target, p.config.OciLayoutCache)
+	src, err := ocicache.InstallTarget(target, p.config.OciLayoutCache)
 	if err != nil {
 		return nil, err
 	}

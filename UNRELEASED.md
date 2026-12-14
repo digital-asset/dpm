@@ -12,4 +12,6 @@ Unreleased Changes since last tagged release (1.1.3)
 - New `dpm install --prune-all` removes everything in the cache directory except dpm itself, then installs as usual.
 - `dpm uninstall <version>` now also removes that SDK's components from the cache, unless another installed SDK still uses them.
 
+- Installs no longer keep a second, raw copy of pulled OCI blobs in `cache/oci-layout`; only the extracted files are stored. Set `DPM_KEEP_OCI_LAYERS=1` to keep the old behaviour. Blobs from earlier versions can be removed with `dpm cache prune`.
+
 ## Removal / Deprecated

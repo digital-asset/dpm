@@ -105,7 +105,7 @@ func (a *RemoteOciPuller) cachedRepo(url string) (oras.ReadOnlyTarget, error) {
 	}
 	repo.Client = a.remote
 	repo.PlainHTTP = a.remote.Insecure
-	return ocicache.CachedTarget(repo, a.ociLayoutCache)
+	return ocicache.InstallTarget(repo, a.ociLayoutCache)
 }
 
 func (a *RemoteOciPuller) GetManifest(ctx context.Context, compRepo string, tag string, platform simpleplatform.Platform) (*v1.Descriptor, error) {

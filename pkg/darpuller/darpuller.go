@@ -62,7 +62,7 @@ func (a *OciDarPuller) doPullDar(ctx context.Context, dar *damlpackage.ParsedDar
 		return nil, err
 	}
 
-	src, err := ocicache.CachedTarget(repo, a.config.OciLayoutCache)
+	src, err := ocicache.InstallTarget(repo, a.config.OciLayoutCache)
 	if err != nil {
 		return nil, err
 	}
