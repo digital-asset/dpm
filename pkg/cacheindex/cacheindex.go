@@ -49,6 +49,30 @@ func (c *CacheIndex) Store(d digest.Digest, name, version string) error {
 	return c.write(contents)
 }
 
+// Retain removes the entries for which keep returns false.
+func (c *CacheIndex) Retain(keep func(digest string, component CacheIndexComponent) bool) error {
+	if err := c.Init(); err != nil {
+		return err
+	}
+
+	contents, err := c.read()
+	if err != nil {
+		return err
+	}
+
+	changed := false
+	for d, comp := range contents.Components {
+		if !keep(d, comp) {
+			delete(contents.Components, d)
+			changed = true
+		}
+	}
+	if !changed {
+		return nil
+	}
+	return c.write(contents)
+}
+
 // Init writes an empty cache index if one doesn't already exist.
 func (c *CacheIndex) Init() error {
 	if _, err := os.Stat(c.AbsolutePath); err == nil {
