@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
+	"text/tabwriter"
 
 	"daml.com/x/assistant/pkg/assistantconfig"
 	"daml.com/x/assistant/pkg/assistantconfig/assistantremote"
@@ -16,6 +18,7 @@ import (
 	"daml.com/x/assistant/pkg/ocipuller/remotepuller"
 	"daml.com/x/assistant/pkg/sdkmanifest"
 	"daml.com/x/assistant/pkg/simpleplatform"
+	"github.com/opencontainers/go-digest"
 	"github.com/spf13/cobra"
 )
 
@@ -31,7 +34,7 @@ type sdkComponents struct {
 	Components map[string]componentInfo `json:"components"`
 }
 
-func showSdkComponents(cmd *cobra.Command, config *assistantconfig.Config, tag string) error {
+func showSdkComponents(cmd *cobra.Command, config *assistantconfig.Config, tag, output string) error {
 	client, err := assistantremote.NewFromConfig(config)
 	if err != nil {
 		return err
@@ -44,7 +47,11 @@ func showSdkComponents(cmd *cobra.Command, config *assistantconfig.Config, tag s
 	if err != nil {
 		return err
 	}
-	version, err := ociindex.ResolveTag(cmd.Context(), client, &oci.SdkManifestArtifact{SdkManifestsRepo: repo}, tag)
+	index, indexBytes, err := ociindex.FetchIndex(cmd.Context(), client, repo, tag)
+	if err != nil {
+		return err
+	}
+	version, err := oci.VersionFromDescriptorAnnotations(index.Annotations)
 	if err != nil {
 		return err
 	}
@@ -55,7 +62,7 @@ func showSdkComponents(cmd *cobra.Command, config *assistantconfig.Config, tag s
 	defer os.RemoveAll(dir)
 	// Fetch the manifest only; do not assemble the SDK or fetch its components.
 	puller := remotepuller.New(config.OciLayoutCache, client)
-	if _, err = puller.PullAssembly(cmd.Context(), edition, version.String(), dir, simpleplatform.CurrentPlatform()); err != nil {
+	if _, err = puller.PullAssembly(cmd.Context(), edition, digest.FromBytes(indexBytes).String(), dir, simpleplatform.CurrentPlatform()); err != nil {
 		return err
 	}
 	manifest, err := sdkmanifest.ReadSdkManifest(filepath.Join(dir, version.String()+".yaml"))
@@ -66,7 +73,7 @@ func showSdkComponents(cmd *cobra.Command, config *assistantconfig.Config, tag s
 		return fmt.Errorf("pulled assembly has unexpected edition %q", manifest.Spec.Edition.String())
 	}
 	manifestVersion := manifest.Spec.Version.Value()
-	if !manifestVersion.Equal(version) {
+	if manifestVersion.String() != version.String() {
 		return fmt.Errorf("pulled assembly has unexpected version %q", manifest.Spec.Version.Value().String())
 	}
 	result := sdkComponents{SDKVersion: version.String(), Components: map[string]componentInfo{}}
@@ -82,6 +89,32 @@ func showSdkComponents(cmd *cobra.Command, config *assistantconfig.Config, tag s
 	}
 	if manifest.Spec.Assistant != nil {
 		add("dpm", manifest.Spec.Assistant)
+	}
+	if output == "table" {
+		cmd.Printf("SDK version: %s\n\n", result.SDKVersion)
+		names := make([]string, 0, len(result.Components))
+		for name := range result.Components {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 4, 2, ' ', 0)
+		for _, name := range names {
+			c := result.Components[name]
+			ref := c.Version
+			if c.ImageTag != nil {
+				ref = *c.ImageTag
+			}
+			if c.URI != nil {
+				ref = *c.URI
+			}
+			if c.LocalPath != nil {
+				ref = *c.LocalPath
+			}
+			if _, err := fmt.Fprintf(w, "%s\t%s\n", name, ref); err != nil {
+				return err
+			}
+		}
+		return w.Flush()
 	}
 	encoder := json.NewEncoder(cmd.OutOrStdout())
 	encoder.SetIndent("", "  ")

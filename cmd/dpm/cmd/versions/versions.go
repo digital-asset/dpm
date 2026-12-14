@@ -23,8 +23,8 @@ import (
 var ErrNoActiveSdk = fmt.Errorf("no SDK version is active")
 
 func Cmd(config *assistantconfig.Config) *cobra.Command {
-	var all, activeOnly, showComponents bool
-	var output string
+	var all, activeOnly bool
+	var output, showComponents string
 
 	cmd := &cobra.Command{
 		Use:   string(builtincommand.Version) + " [version-or-tag]",
@@ -34,22 +34,43 @@ func Cmd(config *assistantconfig.Config) *cobra.Command {
 	note that the active version in the output may or may not be installed.
 
 Use --show-components <version-or-tag> to inspect the current platform's SDK
-manifest as JSON without installing the SDK. This may cache OCI metadata.
+manifest without installing the SDK. Omit the version to inspect the active SDK.
+Output defaults to table; use -o json for JSON. This may cache OCI metadata.
 `,
 		Aliases: []string{string(builtincommand.Versions)},
 		Args: func(cmd *cobra.Command, args []string) error {
-			if showComponents {
-				return cobra.ExactArgs(1)(cmd, args)
+			if cmd.Flags().Changed("show-components") {
+				return cobra.MaximumNArgs(1)(cmd, args)
 			}
 			return cobra.NoArgs(cmd, args)
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if showComponents {
-				if cmd.Flags().Changed("output") && output != "json" {
-					return fmt.Errorf("--show-components supports only json output")
+			if cmd.Flags().Changed("show-components") {
+				if output != "table" && output != "json" {
+					return fmt.Errorf("output format not supported: %s", output)
+				}
+				tag := showComponents
+				if len(args) == 1 {
+					if tag != "active" {
+						return fmt.Errorf("specify only one SDK version or tag")
+					}
+					tag = args[0]
+				}
+				if tag == "all" {
+					return fmt.Errorf("--show-components inspects one SDK; specify a version, tag, or active (use --all to list available SDK versions)")
+				}
+				if tag == "" || tag == "active" {
+					active, err := getActiveVersion(config)
+					if err != nil {
+						return err
+					}
+					if active == nil {
+						return ErrNoActiveSdk
+					}
+					tag = active.String()
 				}
 				cmd.SilenceUsage = true
-				return showSdkComponents(cmd, config, args[0])
+				return showSdkComponents(cmd, config, tag, output)
 			}
 			var activeVersion *semver.Version
 			installedVersions := []*semver.Version{}
@@ -138,7 +159,8 @@ manifest as JSON without installing the SDK. This may cache OCI metadata.
 	cmd.Flags().BoolVarP(&activeOnly, "active", "s", false, "display the active sdk version only")
 	cmd.Flags().BoolVarP(&all, "all", "A", false, "display remote versions")
 	cmd.Flags().StringVarP(&output, "output", "o", "table", "output format: json, table")
-	cmd.Flags().BoolVar(&showComponents, "show-components", false, "show an SDK version or tag's components as JSON without installing it (current platform)")
+	cmd.Flags().StringVar(&showComponents, "show-components", "active", "inspect one SDK's components without installing it (version, tag, or active; current platform)")
+	cmd.Flags().Lookup("show-components").NoOptDefVal = "active"
 	cmd.MarkFlagsMutuallyExclusive("show-components", "all")
 	cmd.MarkFlagsMutuallyExclusive("show-components", "active")
 	return cmd

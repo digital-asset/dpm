@@ -8,6 +8,6 @@ Unreleased Changes since last tagged release (1.1.3)
 
 ## Additions
 
-- Add `dpm version --show-components <version-or-tag>` to inspect SDK components as JSON without installing the SDK.
+- Add `dpm version --show-components [version-or-tag]` to inspect SDK components (active SDK by default), with table or JSON output without installing the SDK.
 
 ## Removal / Deprecated
