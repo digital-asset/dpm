@@ -79,8 +79,18 @@ func TestMainComponentCleanupBeforePIDRead(t *testing.T) {
 	if err != nil || pid <= 0 {
 		t.Fatalf("invalid component PID %q", data)
 	}
-	if err := syscall.Kill(pid, 0); err != syscall.ESRCH {
-		t.Fatalf("component process %d remained after startup cleanup: %v", pid, err)
+	// The component is orphaned when dpm dies and reaped asynchronously by
+	// init/launchd. On macOS, kill(pid, 0) succeeds for zombies until then.
+	reapDeadline := time.Now().Add(5 * time.Second)
+	for {
+		err := syscall.Kill(pid, 0)
+		if err == syscall.ESRCH {
+			break
+		}
+		if time.Now().After(reapDeadline) {
+			t.Fatalf("component process %d remained after startup cleanup: %v", pid, err)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 	t.Logf("startup cleanup reaped dpm and stopped component %d without reading its PID first", pid)
 }
