@@ -31,7 +31,7 @@ jobs:
         github.event_name == 'pull_request' &&
         github.event.pull_request.head.repo.full_name != github.event.pull_request.base.repo.full_name &&
         'ubuntu-latest' ||
-        '0.30usd-04cpu-015gb-beta'
+        '0.27usd-04cpu-015gb'
       }}
     permissions:
       contents: read
@@ -158,7 +158,7 @@ jobs:
         shell: bash
 
   release-public:
-    runs-on: 0.30usd-04cpu-015gb-beta
+    runs-on: 0.27usd-04cpu-015gb
     needs:
       - windows
       - linux
@@ -182,7 +182,7 @@ jobs:
           gh_token: ${{ secrets.GITHUB_TOKEN }}
 
   release-public-unstable:
-    runs-on: 0.30usd-04cpu-015gb-beta
+    runs-on: 0.27usd-04cpu-015gb
     needs:
       - windows
       - linux
