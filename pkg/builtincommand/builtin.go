@@ -23,9 +23,10 @@ const (
 	Publish   BuiltinCommand = "publish"
 	Tags      BuiltinCommand = "tags"
 	Add       BuiltinCommand = "add"
+	Cache     BuiltinCommand = "cache"
 )
 
-var BuiltinCommands = []BuiltinCommand{Versions, Version, Update, Bootstrap, Install, UnInstall, Component, Repo, Resolve, Login, Publish, Tags, Add}
+var BuiltinCommands = []BuiltinCommand{Versions, Version, Update, Bootstrap, Install, UnInstall, Component, Repo, Resolve, Login, Publish, Tags, Add, Cache}
 
 func IsBuiltinCommand(args []string) bool {
 	if len(args) > 1 {

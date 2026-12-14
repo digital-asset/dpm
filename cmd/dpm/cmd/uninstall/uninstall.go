@@ -6,6 +6,8 @@ package uninstall
 import (
 	"daml.com/x/assistant/pkg/assistantconfig"
 	"daml.com/x/assistant/pkg/builtincommand"
+	"daml.com/x/assistant/pkg/cacheprune"
+	"daml.com/x/assistant/pkg/sdkmanifest"
 	"fmt"
 	"github.com/Masterminds/semver/v3"
 	"github.com/spf13/cobra"
@@ -32,11 +34,21 @@ func Cmd(config *assistantconfig.Config) *cobra.Command {
 				return err
 			}
 
+			// read before deleting, so we know which components belonged to it
+			manifest, readErr := sdkmanifest.ReadSdkManifest(sdk.ManifestPath)
+
 			if err := os.Remove(sdk.ManifestPath); err != nil {
 				return err
 			}
 
-			// TODO remove this version's components that aren't part of other sdk versions
+			// remove this version's components that aren't part of other sdk versions
+			if readErr != nil {
+				cmd.PrintErrf("warning: couldn't read the sdk manifest, so its components weren't removed from the cache: %v\n", readErr)
+			} else if res, err := cacheprune.PruneSdkComponents(cmd.Context(), config, manifest); err != nil {
+				cmd.PrintErrf("warning: failed to remove the sdk's components from the cache: %v\n", err)
+			} else if len(res.Removed) > 0 {
+				cmd.Printf("removed %d unused components from the cache\n", len(res.Removed))
+			}
 
 			cmd.Println("successfully uninstalled sdk version " + v.String())
 			return nil

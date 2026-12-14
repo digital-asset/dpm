@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"daml.com/x/assistant/cmd/dpm/cmd/add"
+	cachecmd "daml.com/x/assistant/cmd/dpm/cmd/cache"
 	"daml.com/x/assistant/cmd/dpm/cmd/publish"
 	"daml.com/x/assistant/cmd/dpm/cmd/tags"
 	"daml.com/x/assistant/cmd/dpm/cmd/uninstall"
@@ -79,6 +80,7 @@ func RootCmd(ctx context.Context, da *assistant.DamlAssistant) (*cobra.Command, 
 		setCmdMetaGroup(bootstrap.Cmd(config)),
 		setCmdMetaGroup(install.Cmd(config)),
 		setCmdMetaGroup(uninstall.Cmd(config)),
+		setCmdMetaGroup(cachecmd.Cmd(config)),
 		setCmdMetaGroup(repo.Cmd(config)),
 		setCmdMetaGroup(resolve.Cmd(config)),
 		setCmdMetaGroup(update.Cmd(config)),
