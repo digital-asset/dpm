@@ -175,7 +175,8 @@ func (p *GitDarPuller) storeDar(dep *damlpackage.ParsedDarDependency, commitSHA 
 }
 
 // openDar opens the .dar of dep at a commit, cloning the repository only if it
-// can't be fetched on its own. It returns the commit the contents are from: a
+// can't be fetched on its own. If the repository can't be reached, a clone that
+// already has the commit is used. It returns the commit the contents are from: a
 // clone resolves a branch or tag again, so it may have moved since.
 func (p *GitDarPuller) openDar(ctx context.Context, dep *damlpackage.ParsedDarDependency, commitSHA string) (io.ReadCloser, string, error) {
 	contents, err := fetchDarOnly(ctx, dep, commitSHA)
@@ -187,12 +188,33 @@ func (p *GitDarPuller) openDar(ctx context.Context, dep *damlpackage.ParsedDarDe
 	}
 	var cloneRequired *cloneRequiredError
 	if !errors.As(err, &cloneRequired) {
+		if p.cloneHasCommit(dep) {
+			return p.openDarFromClone(ctx, dep)
+		}
 		return nil, "", err
 	}
 	if !errors.Is(err, errPartialFetchUnsupported) {
 		_, _ = fmt.Fprintf(os.Stderr, "Couldn't fetch only the dar file, cloning the repository instead: %v\n", err)
 	}
 	return p.openDarFromClone(ctx, dep)
+}
+
+// cloneHasCommit reports whether dep is pinned to a commit that an existing clone
+// of its repository has, so that its .dar can be read without the network.
+func (p *GitDarPuller) cloneHasCommit(dep *damlpackage.ParsedDarDependency) bool {
+	if !plumbing.IsHash(dep.Git.Ref) {
+		return false
+	}
+	workBase, err := p.config.GitWorkPathForRepo(dep.Git.CloneURL)
+	if err != nil {
+		return false
+	}
+	repo, err := git.PlainOpen(filepath.Join(workBase, "repo"))
+	if err != nil {
+		return false
+	}
+	_, err = repo.CommitObject(plumbing.NewHash(dep.Git.Ref))
+	return err == nil
 }
 
 // openDarFromClone opens the .dar of dep in a clone of the repository, and returns

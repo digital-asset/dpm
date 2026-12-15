@@ -280,6 +280,28 @@ func TestGitDarPuller_clonesWhenPartialFetchIsNotServed(t *testing.T) {
 	}
 }
 
+// A commit that an earlier clone already has is read from it when the repository
+// can't be reached. Any other commit still reports why the fetch failed.
+func TestGitDarPuller_readsExistingCloneWhenOffline(t *testing.T) {
+	repo := newTestRepo(t, false)
+	commit := repo.commit(map[string]string{"loyalty.dar": "dar contents", "rewards.dar": "other dar contents"})
+	config := newTestConfig(t)
+
+	cloned := repo.dep(commit.String(), "loyalty.dar")
+	_, err := New(config).PullDar(t.Context(), cloned)
+	require.NoError(t, err)
+	require.True(t, repoWasCloned(t, config, cloned))
+	require.NoError(t, os.Rename(repo.dir, repo.dir+"-offline"))
+
+	pulled, err := New(config).PullDar(t.Context(), repo.dep(commit.String(), "rewards.dar"))
+	require.NoError(t, err)
+	assert.Equal(t, commit.String(), pulled.ResolvedRef)
+	requireDar(t, pulled, "other dar contents")
+
+	_, err = New(config).PullDar(t.Context(), repo.dep(strings.Repeat("a", 40), "rewards.dar"))
+	require.ErrorIs(t, err, transport.ErrRepositoryNotFound)
+}
+
 // The trees of the commit say whether the dar path is usable, so these fail
 // without cloning the repository.
 func TestGitDarPuller_partialFetchRejectsUnusablePaths(t *testing.T) {
