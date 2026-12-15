@@ -1,4 +1,3 @@
 self-hosted-runner:
   labels:
-    - digital-asset-dpm
-    - 0.30usd-04cpu-015gb-beta
+    - 0.27usd-04cpu-015gb
