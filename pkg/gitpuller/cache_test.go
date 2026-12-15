@@ -174,6 +174,41 @@ func TestGitDarPuller_refusesReleaseAssetChangedUpstream(t *testing.T) {
 	}
 }
 
+// An older dpm cached assets without a digest. They are replaced by what the release
+// has now, and a difference is reported.
+func TestGitDarPuller_warnsWhenReplacingReleaseCacheWithoutDigest(t *testing.T) {
+	for name, tc := range map[string]struct {
+		cached string
+		warns  bool
+	}{
+		"same contents":      {"release dar contents", false},
+		"different contents": {"older dar contents", true},
+		"empty file":         {"", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			config, dep := releaseDep(t, "release dar contents")
+			cachedDar, err := cachedDarPath(config, dep)
+			require.NoError(t, err)
+			require.NoError(t, os.MkdirAll(filepath.Dir(cachedDar), 0o755))
+			require.NoError(t, os.WriteFile(cachedDar, []byte(tc.cached), 0o644))
+
+			stderr, err := os.Create(filepath.Join(t.TempDir(), "stderr"))
+			require.NoError(t, err)
+			original := os.Stderr
+			os.Stderr = stderr
+			pulled, err := New(config).PullDar(t.Context(), dep)
+			os.Stderr = original
+			require.NoError(t, stderr.Close())
+			require.NoError(t, err)
+
+			assertCachedDar(t, pulled, "release dar contents")
+			printed, err := os.ReadFile(stderr.Name())
+			require.NoError(t, err)
+			assert.Equal(t, tc.warns, strings.Contains(string(printed), "differs from the cached copy"))
+		})
+	}
+}
+
 func TestFetchMissingReleaseAssets_refetchesReleaseCacheWithoutDigest(t *testing.T) {
 	const darContents = "release dar contents"
 	config, dep := releaseDep(t, darContents)

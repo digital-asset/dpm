@@ -86,12 +86,21 @@ func storeDarFile(cachedDar, sourceDar string, accept func(digest string) error)
 
 // acceptSameReleaseAsset accepts a downloaded release asset unless the cache has
 // recorded another digest for it. A commit always has the same files, but the assets
-// of a release can be replaced, and the digest recorded first is what tells.
+// of a release can be replaced, and the digest recorded first is what tells. A copy
+// without one (cached by an older dpm) can't tell which file is right, so it is
+// replaced with a warning.
 func acceptSameReleaseAsset(dep *damlpackage.ParsedDarDependency, cachedDar string) func(digest string) error {
 	return func(digest string) error {
 		digestFile := DigestFile(cachedDar)
 		recorded, err := os.ReadFile(digestFile)
 		if errors.Is(err, os.ErrNotExist) {
+			if info, err := os.Stat(cachedDar); err != nil || info.Size() == 0 {
+				return nil
+			}
+			if cached, err := FileDigest(cachedDar); err == nil && cached != digest {
+				_, _ = fmt.Fprintf(os.Stderr, "Warning: git release asset %q differs from the cached copy it replaces: its digest was %s and is now %s\n",
+					gitparse.FormatGitYamlLine(dep.Git), cached, digest)
+			}
 			return nil
 		}
 		if err != nil {
