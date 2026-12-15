@@ -11,6 +11,7 @@ import (
 
 	"daml.com/x/assistant/pkg/componentlist"
 	"daml.com/x/assistant/pkg/sdkmanifest"
+	"daml.com/x/assistant/pkg/utils"
 	"daml.com/x/assistant/pkg/yamledit"
 	"github.com/Masterminds/semver/v3"
 	"github.com/goccy/go-yaml"
@@ -82,7 +83,7 @@ func Read(absoluteFilePath string) (*DamlPackage, error) {
 }
 
 func ReadFromContents(contents []byte, absoluteFilePath string) (*DamlPackage, error) {
-	expanded, err := expandEnv(contents)
+	expanded, err := utils.ExpandEnv(contents, "daml.yaml")
 	if err != nil {
 		return nil, err
 	}
@@ -189,22 +190,4 @@ func hasStructuredGit(deps []*RawDependency) bool {
 		}
 	}
 	return false
-}
-
-func expandEnv(contents []byte) ([]byte, error) {
-	var undefinedVars []string
-
-	out := os.Expand(string(contents), func(key string) string {
-		val, ok := os.LookupEnv(key)
-		if !ok {
-			undefinedVars = append(undefinedVars, key)
-			return ""
-		}
-		return val
-	})
-
-	if len(undefinedVars) > 0 {
-		return []byte{}, fmt.Errorf("environment variables used in daml.yaml are not set: %v", undefinedVars)
-	}
-	return []byte(out), nil
 }
