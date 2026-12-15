@@ -162,7 +162,8 @@ func (p *GitDarPuller) storeRepoDar(dep *damlpackage.ParsedDarDependency, commit
 }
 
 // openDar opens the .dar of dep at a commit, cloning the repository only if it
-// can't be fetched on its own. It returns the commit the contents are from: a
+// can't be fetched on its own. If the repository can't be reached, a clone that
+// already has the commit is used. It returns the commit the contents are from: a
 // clone resolves a branch or tag again, so it may have moved since.
 // The caller holds the lock of the repository, whose work directory is workBase.
 func (p *GitDarPuller) openDar(ctx context.Context, dep *damlpackage.ParsedDarDependency, workBase, commitSHA string) (io.ReadCloser, string, error) {
@@ -175,12 +176,34 @@ func (p *GitDarPuller) openDar(ctx context.Context, dep *damlpackage.ParsedDarDe
 	}
 	var cloneRequired *cloneRequiredError
 	if !errors.As(err, &cloneRequired) {
+		var fetchFailed *fetchError
+		if errors.As(err, &fetchFailed) && p.cloneHasCommit(dep) {
+			return p.openDarFromClone(ctx, dep, workBase)
+		}
 		return nil, "", err
 	}
 	if !errors.Is(err, errPartialFetchUnsupported) {
 		_, _ = fmt.Fprintf(os.Stderr, "Couldn't fetch only the dar file, cloning the repository instead: %v\n", err)
 	}
 	return p.openDarFromClone(ctx, dep, workBase)
+}
+
+// cloneHasCommit reports whether dep is pinned to a commit that an existing clone
+// of its repository has, so that its .dar can be read without the network.
+func (p *GitDarPuller) cloneHasCommit(dep *damlpackage.ParsedDarDependency) bool {
+	if !plumbing.IsHash(dep.Git.Ref) {
+		return false
+	}
+	workBase, err := p.config.GitWorkPathForRepo(dep.Git.CloneURL)
+	if err != nil {
+		return false
+	}
+	repo, err := git.PlainOpen(filepath.Join(workBase, "repo"))
+	if err != nil {
+		return false
+	}
+	_, err = repo.CommitObject(plumbing.NewHash(dep.Git.Ref))
+	return err == nil
 }
 
 // openDarFromClone opens the .dar of dep in a clone of the repository, and returns
@@ -224,8 +247,20 @@ func (p *GitDarPuller) openDarFromClone(ctx context.Context, dep *damlpackage.Pa
 	return file, commitSHA, nil
 }
 
+// fetchError is a failure to get something from the repository, as opposed to the
+// repository not having a usable .dar at the path.
+type fetchError struct {
+	dep *damlpackage.ParsedDarDependency
+	err error
+}
+
+func (e *fetchError) Error() string {
+	return fmt.Sprintf("failed to fetch git repository %s (ref %q): %v", e.dep.Git.CloneURL, e.dep.Git.Ref, e.err)
+}
+func (e *fetchError) Unwrap() error { return e.err }
+
 func fetchFailedError(dep *damlpackage.ParsedDarDependency, err error) error {
-	return fmt.Errorf("failed to fetch git repository %s (ref %q): %w", dep.Git.CloneURL, dep.Git.Ref, err)
+	return &fetchError{dep: dep, err: err}
 }
 
 func darNotFoundError(dep *damlpackage.ParsedDarDependency, commitSHA string) error {
