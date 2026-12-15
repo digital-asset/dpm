@@ -16,6 +16,7 @@ import (
 	"daml.com/x/assistant/pkg/damlpackage"
 	"daml.com/x/assistant/pkg/gitparse"
 	"daml.com/x/assistant/pkg/testutil"
+	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -548,6 +549,46 @@ func TestGitDarPuller_restoresAlteredSymlinkTargetOfLocalClone(t *testing.T) {
 	requireDar(t, recovered, "dar contents")
 }
 
+// On a case-insensitive filesystem a checkout also opens a .dar by a name that differs
+// in case, which is checked against the file that the commit records.
+func TestGitDarPuller_restoresAlteredFileNamedInAnotherCase(t *testing.T) {
+	repo := newTestRepo(t, false)
+	commit := repo.commit(map[string]string{"dars/loyalty.dar": "dar contents"})
+	if _, err := os.Stat(filepath.Join(repo.dir, "DARS", "Loyalty.dar")); err != nil {
+		t.Skip("the filesystem is case-sensitive")
+	}
+	config := newTestConfig(t)
+	dep := repo.dep(commit.String(), "DARS/Loyalty.dar")
+
+	pulled, err := New(config).PullDar(t.Context(), dep)
+	require.NoError(t, err)
+
+	workBase, err := config.GitWorkPathForRepo(dep.Git.CloneURL)
+	require.NoError(t, err)
+	clonedDar := filepath.Join(workBase, "repo", "dars", "loyalty.dar")
+	info, err := os.Stat(clonedDar)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(clonedDar, []byte("DAR CONTENTS"), 0o644))
+	require.NoError(t, os.Chtimes(clonedDar, info.ModTime(), info.ModTime()))
+	require.NoError(t, os.WriteFile(pulled.DarFilePath, []byte("tampered"), 0o644))
+
+	recovered, err := New(config).PullDar(t.Context(), dep)
+	require.NoError(t, err)
+	requireDar(t, recovered, "dar contents")
+}
+
+func TestFindEntryIgnoringCase(t *testing.T) {
+	dir := &object.Tree{Entries: []object.TreeEntry{{Name: "A.dar"}, {Name: "a.dar"}, {Name: "b.dar"}}}
+
+	for name, want := range map[string]string{"a.dar": "a.dar", "A.dar": "A.dar", "B.dar": "b.dar"} {
+		entry := findEntryIgnoringCase(dir, name)
+		require.NotNil(t, entry, name)
+		assert.Equal(t, want, entry.Name)
+	}
+	assert.Nil(t, findEntryIgnoringCase(dir, "a.DAR"), "either of two files could be meant")
+	assert.Nil(t, findEntryIgnoringCase(dir, "c.dar"))
+}
+
 func TestRecordedFile_followsSymlinks(t *testing.T) {
 	repo := newTestRepo(t, false)
 	repo.symlink("real.dar", "alias.dar")
@@ -574,6 +615,8 @@ func TestRecordedFile_followsSymlinks(t *testing.T) {
 		"dars/nested.dar":   "dars/nested.dar",
 		"linked/nested.dar": "dars/nested.dar",
 		"up.dar":            "deep/real.dar",
+		"REAL.dar":          "real.dar",
+		"Linked/NESTED.dar": "dars/nested.dar",
 		"loop.dar":          "",
 		"outside.dar":       "",
 		"dangling.dar":      "",

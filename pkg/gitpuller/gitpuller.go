@@ -581,8 +581,8 @@ func resolveCommit(repo *git.Repository, ref string) (string, error) {
 // sure it has the contents that the commit records. go-git tells whether a file
 // changed from its size and modification time, so a checkout can leave altered
 // contents in place; such a file is removed and checked out again. A path that
-// doesn't lead to a regular file of the commit (for example a name that only
-// differs in case) can't be compared, and sourceDar is returned as it is.
+// doesn't lead to a regular file of the commit (for example through a submodule)
+// can't be compared, and sourceDar is returned as it is.
 func restoreWorktreeDar(repo *git.Repository, commitSHA, darPath, worktreeRoot, sourceDar string) (string, error) {
 	commit, err := repo.CommitObject(plumbing.NewHash(commitSHA))
 	if err != nil {
@@ -625,7 +625,8 @@ func restoreWorktreeDar(repo *git.Repository, commitSHA, darPath, worktreeRoot, 
 const maxSymlinks = 40
 
 // recordedFile finds the regular file that darPath leads to in tree, following the
-// symlinks that the commit records, and returns its path and blob id.
+// symlinks that the commit records, and returns its path and blob id. Names may
+// differ in case: the caller has found the file on disk, so the filesystem allows it.
 func recordedFile(repo *git.Repository, tree *object.Tree, darPath string) (string, plumbing.Hash, bool) {
 	pending := strings.Split(path.Clean(filepath.ToSlash(darPath)), "/")
 	var walked []string
@@ -643,16 +644,22 @@ func recordedFile(repo *git.Repository, tree *object.Tree, darPath string) (stri
 			continue
 		}
 
-		current := path.Join(append(walked, name)...)
-		entry, err := tree.FindEntry(current)
-		if err != nil {
+		dir := tree
+		if len(walked) > 0 {
+			var err error
+			if dir, err = tree.Tree(path.Join(walked...)); err != nil {
+				return "", plumbing.ZeroHash, false
+			}
+		}
+		entry := findEntryIgnoringCase(dir, name)
+		if entry == nil {
 			return "", plumbing.ZeroHash, false
 		}
 		switch entry.Mode {
 		case filemode.Regular, filemode.Executable:
-			return current, entry.Hash, len(pending) == 0
+			return path.Join(append(walked, entry.Name)...), entry.Hash, len(pending) == 0
 		case filemode.Dir:
-			walked = append(walked, name)
+			walked = append(walked, entry.Name)
 		case filemode.Symlink:
 			target, err := readBlob(repo, entry.Hash)
 			target = filepath.ToSlash(target) // links committed on Windows may have backslashes
@@ -665,6 +672,26 @@ func recordedFile(repo *git.Repository, tree *object.Tree, darPath string) (stri
 		}
 	}
 	return "", plumbing.ZeroHash, false
+}
+
+// findEntryIgnoringCase returns the entry of dir called name, or else the only one
+// whose name differs just in case.
+func findEntryIgnoringCase(dir *object.Tree, name string) *object.TreeEntry {
+	for i := range dir.Entries {
+		if dir.Entries[i].Name == name {
+			return &dir.Entries[i]
+		}
+	}
+	var found *object.TreeEntry
+	for i := range dir.Entries {
+		if strings.EqualFold(dir.Entries[i].Name, name) {
+			if found != nil {
+				return nil
+			}
+			found = &dir.Entries[i]
+		}
+	}
+	return found
 }
 
 func readBlob(repo *git.Repository, id plumbing.Hash) (string, error) {
