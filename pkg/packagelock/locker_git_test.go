@@ -2,9 +2,11 @@ package packagelock
 
 import (
 	"context"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -242,6 +244,18 @@ func TestLocateGitDars_rejectsUnusableURI(t *testing.T) {
 	}
 }
 
+// The release tags v%2F1 and v/1 are different, so they don't share a locked digest.
+func TestGitDigestKey_tellsEscapedRefsApart(t *testing.T) {
+	keys := map[string]string{}
+	for _, tag := range []string{"v%252F1", "v%2F1"} {
+		dep := gitDep(t, "git:github.com/org/repo?release="+tag+"&asset=foo.dar")
+		uri, err := gitparse.PinnedGitURI(dep.FullUrl, dep.Git, dep.Git.Ref)
+		require.NoError(t, err)
+		keys[gitDigestKey(uri)] = dep.Git.Ref
+	}
+	assert.ElementsMatch(t, []string{"v%2F1", "v/1"}, slices.Collect(maps.Values(keys)))
+}
+
 func TestResolveGitDar_checksLockedDigest(t *testing.T) {
 	t.Setenv("DPM_TEST_ALLOW_FILE_GIT", "true")
 
@@ -282,6 +296,26 @@ func TestResolveGitDar_checksLockedDigest(t *testing.T) {
 		assert.Contains(t, err.Error(), wrong)
 		assert.Contains(t, err.Error(), first.Digest)
 	})
+}
+
+func TestResolveGitDar_checksLockedReleaseDigest(t *testing.T) {
+	const asset = "pkg-1.0.0.dar"
+	host := testutil.GitHubReleaseServer(t, true, testutil.GitHubReleaseAsset{Name: asset, Body: []byte("replaced upstream")})
+	release := gitDep(t, "git:http://"+host+"/org/repo?release=v1.0.0&asset="+asset)
+
+	config, err := assistantconfig.GetWithCustomDamlHome(t.TempDir())
+	require.NoError(t, err)
+	require.NoError(t, config.EnsureDirs())
+
+	uri, err := gitparse.PinnedGitURI(release.FullUrl, release.Git, release.Git.Ref)
+	require.NoError(t, err)
+	wrong := "sha256:" + strings.Repeat("0", 64)
+	lock := &PackageLock{Dars: []*Dar{{URI: uri, Digest: wrong}}}
+
+	d := gitDar(release)
+	err = New(config, Regular).resolveGitDar(t.Context(), d, gitPinReuseFrom(lock, []*Dar{d}))
+	require.ErrorContains(t, err, wrong)
+	assert.Contains(t, err.Error(), assistantconfig.DpmLockFileName)
 }
 
 func gitPinReuseFrom(lock *PackageLock, expected []*Dar) gitPinReuse {

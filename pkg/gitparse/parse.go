@@ -190,9 +190,12 @@ func normaliseGitCloneURL(u *url.URL, raw string) (*url.URL, error) {
 	return u, nil
 }
 
+// gitRepoPathFromURI returns the repository path of a git:// URI. The ref starts at
+// the first "@": a branch or tag may contain more of them (pkg@1.0.0), while git
+// hosting services don't allow it in a repository path.
 func gitRepoPathFromURI(u *url.URL) string {
 	p := strings.TrimPrefix(u.Path, "/")
-	if at := strings.LastIndex(p, "@"); at >= 0 {
+	if at := strings.Index(p, "@"); at >= 0 {
 		p = p[:at]
 	}
 	return p
@@ -201,7 +204,7 @@ func gitRepoPathFromURI(u *url.URL) string {
 // GitRefFromURI returns the ref segment from a canonical or pinned git:// URI path.
 func GitRefFromURI(u *url.URL) string {
 	p := strings.TrimPrefix(u.Path, "/")
-	at := strings.LastIndex(p, "@")
+	at := strings.Index(p, "@")
 	if at < 0 {
 		return ""
 	}
@@ -223,11 +226,7 @@ func GitSourceFromURI(u *url.URL) (GitSource, error) {
 
 	// work on the escaped path, so that a ref is unescaped only once
 	p := strings.TrimPrefix(u.EscapedPath(), "/")
-	at := strings.LastIndex(p, "@")
-	if release {
-		// a release tag may contain "@", but a GitHub repository may not
-		at = strings.Index(p, "@")
-	}
+	at := strings.Index(p, "@")
 	if at < 0 {
 		return GitSource{}, fmt.Errorf("git uri %q has no ref", u.String())
 	}

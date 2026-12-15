@@ -84,7 +84,11 @@ func verifyLockedGitDar(d *Dar) error {
 
 // gitDigestKey identifies a locked git .dar by repository, path and resolved ref.
 func gitDigestKey(u *url.URL) string {
-	return gitparse.GitLockKey(u) + "@" + gitparse.GitRefFromURI(u)
+	git, err := gitparse.GitSourceFromURI(u)
+	if err != nil {
+		return u.String()
+	}
+	return fmt.Sprintf("%s release=%t ref=%q path=%q", git.CloneURL, git.Release, git.Ref, git.DarPath)
 }
 
 func gitRefIgnorableForSync(key, ref string) bool {
