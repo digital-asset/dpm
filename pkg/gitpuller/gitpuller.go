@@ -188,7 +188,8 @@ func (p *GitDarPuller) openDar(ctx context.Context, dep *damlpackage.ParsedDarDe
 	}
 	var cloneRequired *cloneRequiredError
 	if !errors.As(err, &cloneRequired) {
-		if p.cloneHasCommit(dep) {
+		var fetchFailed *fetchError
+		if errors.As(err, &fetchFailed) && p.cloneHasCommit(dep) {
 			return p.openDarFromClone(ctx, dep)
 		}
 		return nil, "", err
@@ -283,8 +284,20 @@ func (f *lockedFile) Close() error {
 	return f.File.Close()
 }
 
+// fetchError is a failure to get something from the repository, as opposed to the
+// repository not having a usable .dar at the path.
+type fetchError struct {
+	dep *damlpackage.ParsedDarDependency
+	err error
+}
+
+func (e *fetchError) Error() string {
+	return fmt.Sprintf("failed to fetch git repository %s (ref %q): %v", e.dep.Git.CloneURL, e.dep.Git.Ref, e.err)
+}
+func (e *fetchError) Unwrap() error { return e.err }
+
 func fetchFailedError(dep *damlpackage.ParsedDarDependency, err error) error {
-	return fmt.Errorf("failed to fetch git repository %s (ref %q): %w", dep.Git.CloneURL, dep.Git.Ref, err)
+	return &fetchError{dep: dep, err: err}
 }
 
 func darNotFoundError(dep *damlpackage.ParsedDarDependency, commitSHA string) error {

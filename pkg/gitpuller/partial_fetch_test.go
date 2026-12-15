@@ -302,6 +302,30 @@ func TestGitDarPuller_readsExistingCloneWhenOffline(t *testing.T) {
 	require.ErrorIs(t, err, transport.ErrRepositoryNotFound)
 }
 
+// When the server answers that the path is unusable, an existing clone isn't
+// checked out to look for it again.
+func TestGitDarPuller_keepsPathErrorWithExistingClone(t *testing.T) {
+	repo := newTestRepo(t, false)
+	commit := repo.commit(map[string]string{"dars.dar/loyalty.dar": "dar contents"})
+	config := newTestConfig(t)
+
+	cloned := repo.dep(commit.String(), "dars.dar/loyalty.dar")
+	_, err := New(config).PullDar(t.Context(), cloned)
+	require.NoError(t, err)
+	workBase, err := config.GitWorkPathForRepo(cloned.Git.CloneURL)
+	require.NoError(t, err)
+	// a checkout would restore this file
+	clonedDar := filepath.Join(workBase, "repo", "dars.dar", "loyalty.dar")
+	require.NoError(t, os.Remove(clonedDar))
+	testutil.AllowPartialFetch(t, repo.cloneURL)
+
+	_, err = New(config).PullDar(t.Context(), repo.dep(commit.String(), "dars.dar/missing.dar"))
+	require.ErrorContains(t, err, "not found at commit")
+	_, err = New(config).PullDar(t.Context(), repo.dep(commit.String(), "dars.dar"))
+	require.ErrorContains(t, err, "is a directory")
+	assert.NoFileExists(t, clonedDar)
+}
+
 // The trees of the commit say whether the dar path is usable, so these fail
 // without cloning the repository.
 func TestGitDarPuller_partialFetchRejectsUnusablePaths(t *testing.T) {
