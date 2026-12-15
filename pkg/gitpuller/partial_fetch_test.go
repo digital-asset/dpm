@@ -62,6 +62,16 @@ func (r *testRepo) commit(files map[string]string) plumbing.Hash {
 	return commit
 }
 
+// symlink adds a symlink to the next commit.
+func (r *testRepo) symlink(target, name string) {
+	r.t.Helper()
+	require.NoError(r.t, os.Symlink(target, filepath.Join(r.dir, name)))
+	w, err := r.repo.Worktree()
+	require.NoError(r.t, err)
+	_, err = w.Add(name)
+	require.NoError(r.t, err)
+}
+
 func (r *testRepo) dep(ref, darPath string) *damlpackage.ParsedDarDependency {
 	r.t.Helper()
 	return mustGitDep(r.t, "git:"+r.cloneURL+"#"+ref+"?path="+darPath)

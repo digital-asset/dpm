@@ -22,6 +22,7 @@ import (
 	"github.com/go-git/go-git/v5/config"
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/filemode"
+	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/go-git/go-git/v5/storage/memory"
 	"github.com/gofrs/flock"
 )
@@ -229,7 +230,8 @@ func (p *GitDarPuller) openDarFromClone(ctx context.Context, dep *damlpackage.Pa
 	if err := damlpackage.RejectSymlinkOutsideRoot(worktree.Filesystem.Root(), sourceDar); err != nil {
 		return nil, "", fmt.Errorf("git dependency %q: %w", dep.Git.DarPath, err)
 	}
-	if err := restoreWorktreeDar(repo, commitSHA, dep.Git.DarPath, sourceDar); err != nil {
+	sourceDar, err = restoreWorktreeDar(repo, commitSHA, dep.Git.DarPath, worktree.Filesystem.Root(), sourceDar)
+	if err != nil {
 		return nil, "", fmt.Errorf("git dependency %q: %w", dep.Git.DarPath, err)
 	}
 	info, err := os.Stat(sourceDar)
@@ -575,47 +577,108 @@ func resolveCommit(repo *git.Repository, ref string) (string, error) {
 	return hash.String(), nil
 }
 
-// restoreWorktreeDar makes sure the checked-out file is the blob that the commit
-// records at darPath. go-git tells whether a file changed from its size and
-// modification time, so a checkout can leave altered contents in place; such a
-// file is removed and checked out again. A path that the commit doesn't record as
-// a regular file (a symlink, or a name that only differs in case) can't be
-// compared and is left as it is.
-func restoreWorktreeDar(repo *git.Repository, commitSHA, darPath, sourceDar string) error {
+// restoreWorktreeDar returns the checked-out file that darPath leads to, after making
+// sure it has the contents that the commit records. go-git tells whether a file
+// changed from its size and modification time, so a checkout can leave altered
+// contents in place; such a file is removed and checked out again. A path that
+// doesn't lead to a regular file of the commit (for example a name that only
+// differs in case) can't be compared, and sourceDar is returned as it is.
+func restoreWorktreeDar(repo *git.Repository, commitSHA, darPath, worktreeRoot, sourceDar string) (string, error) {
 	commit, err := repo.CommitObject(plumbing.NewHash(commitSHA))
 	if err != nil {
-		return err
+		return "", err
 	}
 	tree, err := commit.Tree()
 	if err != nil {
-		return err
+		return "", err
 	}
-	entry, err := tree.FindEntry(path.Clean(filepath.ToSlash(darPath)))
-	if err != nil || (entry.Mode != filemode.Regular && entry.Mode != filemode.Executable) {
-		return nil
+	recordedPath, id, ok := recordedFile(repo, tree, darPath)
+	if !ok {
+		return sourceDar, nil
 	}
+	recordedDar := filepath.Join(worktreeRoot, filepath.FromSlash(recordedPath))
 
-	matches, err := fileIsBlob(sourceDar, entry.Hash)
-	if matches || err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-		return err
+	matches, err := fileIsBlob(recordedDar, id)
+	if matches {
+		return recordedDar, nil
 	}
-	if err := os.Remove(sourceDar); err != nil {
-		return err
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	if err := os.Remove(recordedDar); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", err
 	}
 	if err := checkoutCommit(repo, commitSHA); err != nil {
-		return err
+		return "", err
 	}
-	matches, err = fileIsBlob(sourceDar, entry.Hash)
+	matches, err = fileIsBlob(recordedDar, id)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if !matches {
-		return fmt.Errorf("the local clone doesn't hold the file recorded at commit %s", commitSHA)
+		return "", fmt.Errorf("the local clone doesn't hold the file recorded at commit %s", commitSHA)
 	}
-	return nil
+	return recordedDar, nil
+}
+
+// maxSymlinks bounds how many symlinks recordedFile follows, as they may form a loop.
+const maxSymlinks = 40
+
+// recordedFile finds the regular file that darPath leads to in tree, following the
+// symlinks that the commit records, and returns its path and blob id.
+func recordedFile(repo *git.Repository, tree *object.Tree, darPath string) (string, plumbing.Hash, bool) {
+	pending := strings.Split(path.Clean(filepath.ToSlash(darPath)), "/")
+	var walked []string
+	for followed := 0; len(pending) > 0; {
+		name := pending[0]
+		pending = pending[1:]
+		switch name {
+		case "", ".":
+			continue
+		case "..":
+			if len(walked) == 0 {
+				return "", plumbing.ZeroHash, false
+			}
+			walked = walked[:len(walked)-1]
+			continue
+		}
+
+		current := path.Join(append(walked, name)...)
+		entry, err := tree.FindEntry(current)
+		if err != nil {
+			return "", plumbing.ZeroHash, false
+		}
+		switch entry.Mode {
+		case filemode.Regular, filemode.Executable:
+			return current, entry.Hash, len(pending) == 0
+		case filemode.Dir:
+			walked = append(walked, name)
+		case filemode.Symlink:
+			target, err := readBlob(repo, entry.Hash)
+			target = filepath.ToSlash(target) // links committed on Windows may have backslashes
+			if followed++; err != nil || followed > maxSymlinks || path.IsAbs(target) {
+				return "", plumbing.ZeroHash, false
+			}
+			pending = append(strings.Split(target, "/"), pending...)
+		default:
+			return "", plumbing.ZeroHash, false
+		}
+	}
+	return "", plumbing.ZeroHash, false
+}
+
+func readBlob(repo *git.Repository, id plumbing.Hash) (string, error) {
+	blob, err := repo.BlobObject(id)
+	if err != nil {
+		return "", err
+	}
+	r, err := blob.Reader()
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = r.Close() }()
+	contents, err := io.ReadAll(r)
+	return string(contents), err
 }
 
 // fileIsBlob reports whether the file at path has the contents of the git blob id.

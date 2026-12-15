@@ -2,6 +2,8 @@ package gitpuller
 
 import (
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -418,6 +420,42 @@ func TestGitDarPuller_concurrentPulls(t *testing.T) {
 	}
 }
 
+// Concurrent pulls of one release asset download it once.
+func TestGitDarPuller_concurrentReleasePulls(t *testing.T) {
+	var downloads atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/releases/download/") {
+			downloads.Add(1)
+			_, _ = w.Write([]byte("release dar contents"))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+	host := srv.Listener.Addr().String()
+	t.Setenv("DPM_TEST_GITHUB_API_BASE", srv.URL)
+	t.Setenv("DPM_TEST_GITHUB_RELEASE_HOST", host)
+
+	config := newTestConfig(t)
+	dep := mustGitDep(t, "git:http://"+host+"/org/repo?release=v1.0.0&asset=pkg-1.0.0.dar")
+
+	errs := make([]error, 8)
+	var wg sync.WaitGroup
+	for i := range errs {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, errs[i] = New(config).PullDar(t.Context(), dep)
+		}()
+	}
+	wg.Wait()
+
+	for _, err := range errs {
+		require.NoError(t, err)
+	}
+	assert.EqualValues(t, 1, downloads.Load())
+}
+
 // go-git tells whether a checked-out file changed from its size and modification
 // time, so the clone can hold altered contents that a checkout leaves in place.
 // The file that is cached must still be the one the commit records.
@@ -445,4 +483,77 @@ func TestGitDarPuller_restoresAlteredFileOfLocalClone(t *testing.T) {
 
 	assert.Equal(t, pulled.Digest, recovered.Digest)
 	requireDar(t, recovered, "dar contents")
+}
+
+// A .dar that is a symlink in the repository is checked through the file it leads to.
+func TestGitDarPuller_restoresAlteredSymlinkTargetOfLocalClone(t *testing.T) {
+	repo := newTestRepo(t, false)
+	repo.symlink("real.dar", "loyalty.dar")
+	commit := repo.commit(map[string]string{"real.dar": "dar contents"})
+	config := newTestConfig(t)
+	dep := repo.dep(commit.String(), "loyalty.dar")
+
+	pulled, err := New(config).PullDar(t.Context(), dep)
+	require.NoError(t, err)
+	requireDar(t, pulled, "dar contents")
+
+	workBase, err := config.GitWorkPathForRepo(dep.Git.CloneURL)
+	require.NoError(t, err)
+	clonedDar := filepath.Join(workBase, "repo", "real.dar")
+	info, err := os.Stat(clonedDar)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(clonedDar, []byte("DAR CONTENTS"), 0o644))
+	require.NoError(t, os.Chtimes(clonedDar, info.ModTime(), info.ModTime()))
+	require.NoError(t, os.WriteFile(pulled.DarFilePath, []byte("tampered"), 0o644))
+
+	recovered, err := New(config).PullDar(t.Context(), dep)
+	require.NoError(t, err)
+
+	assert.Equal(t, pulled.Digest, recovered.Digest)
+	requireDar(t, recovered, "dar contents")
+}
+
+func TestRecordedFile_followsSymlinks(t *testing.T) {
+	repo := newTestRepo(t, false)
+	repo.symlink("real.dar", "alias.dar")
+	repo.symlink("alias.dar", "chain.dar")
+	repo.symlink("dars", "linked")
+	repo.symlink("loop.dar", "loop.dar")
+	repo.symlink("../outside.dar", "outside.dar")
+	repo.symlink("missing.dar", "dangling.dar")
+	// ".." is relative to where the link before it leads, not to its name
+	repo.symlink("deep/dir", "far")
+	repo.symlink("far/../real.dar", "up.dar")
+	hash := repo.commit(map[string]string{"real.dar": "dar contents", "dars/nested.dar": "nested dar contents",
+		"deep/real.dar": "deep dar contents", "deep/dir/README.md": "readme",
+	})
+	commit, err := repo.repo.CommitObject(hash)
+	require.NoError(t, err)
+	tree, err := commit.Tree()
+	require.NoError(t, err)
+
+	for darPath, want := range map[string]string{
+		"real.dar":          "real.dar",
+		"alias.dar":         "real.dar",
+		"chain.dar":         "real.dar",
+		"dars/nested.dar":   "dars/nested.dar",
+		"linked/nested.dar": "dars/nested.dar",
+		"up.dar":            "deep/real.dar",
+		"loop.dar":          "",
+		"outside.dar":       "",
+		"dangling.dar":      "",
+		"dars":              "",
+		"real.dar/x.dar":    "",
+	} {
+		t.Run(darPath, func(t *testing.T) {
+			got, id, ok := recordedFile(repo.repo, tree, darPath)
+			require.Equal(t, want != "", ok)
+			if ok {
+				assert.Equal(t, want, got)
+				entry, err := tree.FindEntry(want)
+				require.NoError(t, err)
+				assert.Equal(t, entry.Hash, id)
+			}
+		})
+	}
 }
