@@ -131,3 +131,20 @@ func TestRunDeepResolution_verifiesLockedGitDarDigest(t *testing.T) {
 		assert.Empty(t, pkg.GetResolvedDependencies())
 	})
 }
+
+func TestRunDeepResolution_reportsMalformedLock(t *testing.T) {
+	t.Setenv(assistantconfig.DpmLockfileEnabledEnvVar, "true")
+	t.Setenv(assistantconfig.EditionEnvVar, "enterprise")
+
+	packagePath := t.TempDir()
+	require.NoError(t, os.CopyFS(packagePath, os.DirFS(testutil.TestdataPath(t, "daml-package-sdk-only"))))
+	require.NoError(t, os.WriteFile(filepath.Join(packagePath, assistantconfig.DpmLockFileName), []byte("<<<<<<< HEAD\n"), 0o644))
+
+	withResolver(t, packagePath, func(resolver *DeepResolver) {
+		result, err := resolver.RunDeepResolution(testutil.Context(t))
+		require.NoError(t, err)
+		pkg := lo.Values(result.Packages)[0]
+		require.Len(t, pkg.Errors, 1)
+		assert.Contains(t, pkg.Errors[0].Error(), assistantconfig.DpmLockFileName)
+	})
+}

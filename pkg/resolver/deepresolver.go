@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -121,8 +120,8 @@ func (d *DeepResolver) resolvePackageAndDars(ctx context.Context, absPath string
 
 	}
 	lock, err := packagelock.ReadPackageLock(filepath.Join(absPath, assistantconfig.DpmLockFileName))
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, err
+	if err != nil {
+		return nil, fmt.Errorf("couldn't read %s: %w", assistantconfig.DpmLockFileName, err)
 	}
 
 	if err := lock.LocateGitDars(d.config); err != nil {

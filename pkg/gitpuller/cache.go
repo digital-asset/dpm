@@ -117,12 +117,15 @@ func verifyCachedDar(cachedDar string) (string, error) {
 		return "", ErrDarNotCached
 	}
 	recorded, err := os.ReadFile(DigestFile(cachedDar))
-	if err != nil {
+	if errors.Is(err, os.ErrNotExist) {
 		return "", fmt.Errorf("%w: no recorded digest for %s", ErrCachedDarUnverified, cachedDar)
+	}
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", ErrCachedDarUnverified, err)
 	}
 	digest, err := FileDigest(cachedDar)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("%w: %w", ErrCachedDarUnverified, err)
 	}
 	if expected := strings.TrimSpace(string(recorded)); digest != expected {
 		return "", fmt.Errorf("%w: %s has digest %s but its recorded digest is %s", ErrCachedDarUnverified, cachedDar, digest, expected)

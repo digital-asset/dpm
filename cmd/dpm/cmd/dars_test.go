@@ -364,7 +364,7 @@ data-dependencies:
 			require.NotEmpty(t, res.Errors)
 			assert.Contains(t, res.Errors[0].Error(), "recorded digest")
 			assert.Contains(t, res.Errors[0].Error(), "dpm install package")
-			assert.Error(t, createStdTestRootCmd(t, "update", "--check").Execute())
+			assert.ErrorContains(t, createStdTestRootCmd(t, "update", "--check").Execute(), "recorded digest")
 
 			require.NoError(t, createStdTestRootCmd(t, "install", "package").Execute())
 

@@ -557,3 +557,16 @@ func TestRecordedFile_followsSymlinks(t *testing.T) {
 		})
 	}
 }
+
+// A file that can't be read is not a missing one, so it isn't reported as such.
+func TestCheckCachedDar_reportsUnreadableDigest(t *testing.T) {
+	config, dep := releaseDep(t, "release dar contents")
+	pulled, err := New(config).PullDar(t.Context(), dep)
+	require.NoError(t, err)
+	require.NoError(t, os.Remove(DigestFile(pulled.DarFilePath)))
+	require.NoError(t, os.Mkdir(DigestFile(pulled.DarFilePath), 0o755))
+
+	err = CheckCachedDar(config, dep)
+	require.ErrorIs(t, err, ErrCachedDarUnverified)
+	assert.NotContains(t, err.Error(), "no recorded digest")
+}
