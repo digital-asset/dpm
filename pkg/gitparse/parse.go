@@ -190,9 +190,12 @@ func normaliseGitCloneURL(u *url.URL, raw string) (*url.URL, error) {
 	return u, nil
 }
 
+// gitRepoPathFromURI returns the repository path of a git:// URI. The ref starts at
+// the first "@": a branch or tag may contain more of them (pkg@1.0.0), while git
+// hosting services don't allow it in a repository path.
 func gitRepoPathFromURI(u *url.URL) string {
 	p := strings.TrimPrefix(u.Path, "/")
-	if at := strings.LastIndex(p, "@"); at >= 0 {
+	if at := strings.Index(p, "@"); at >= 0 {
 		p = p[:at]
 	}
 	return p
@@ -201,7 +204,7 @@ func gitRepoPathFromURI(u *url.URL) string {
 // GitRefFromURI returns the ref segment from a canonical or pinned git:// URI path.
 func GitRefFromURI(u *url.URL) string {
 	p := strings.TrimPrefix(u.Path, "/")
-	at := strings.LastIndex(p, "@")
+	at := strings.Index(p, "@")
 	if at < 0 {
 		return ""
 	}
@@ -210,6 +213,45 @@ func GitRefFromURI(u *url.URL) string {
 		return p[at+1:]
 	}
 	return ref
+}
+
+// GitSourceFromURI returns the git source that a canonical or pinned git:// URI
+// identifies. Its clone URL is always https.
+func GitSourceFromURI(u *url.URL) (GitSource, error) {
+	if u == nil || u.Scheme != "git" {
+		return GitSource{}, fmt.Errorf("not a git dependency")
+	}
+	asset := u.Query().Get("asset")
+	release := asset != ""
+
+	// work on the escaped path, so that a ref is unescaped only once
+	p := strings.TrimPrefix(u.EscapedPath(), "/")
+	at := strings.Index(p, "@")
+	if at < 0 {
+		return GitSource{}, fmt.Errorf("git uri %q has no ref", u.String())
+	}
+	repoPath, err := url.PathUnescape(p[:at])
+	if err != nil {
+		return GitSource{}, fmt.Errorf("git uri %q: %w", u.String(), err)
+	}
+	ref, err := url.PathUnescape(p[at+1:])
+	if err != nil {
+		return GitSource{}, fmt.Errorf("git uri %q: %w", u.String(), err)
+	}
+
+	darPath := asset
+	if !release {
+		darPath = u.Query().Get("path")
+	}
+	if repoPath == "" || ref == "" || darPath == "" {
+		return GitSource{}, fmt.Errorf("git uri %q must have a repository, a ref and a .dar path", u.String())
+	}
+	return GitSource{
+		CloneURL: &url.URL{Scheme: "https", Host: u.Host, Path: "/" + repoPath},
+		Ref:      ref,
+		DarPath:  darPath,
+		Release:  release,
+	}, nil
 }
 
 // PinnedGitURI returns a lockfile URI with the resolved ref (commit SHA for repo deps, release tag for release deps).

@@ -2,6 +2,7 @@ package update
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -259,6 +260,10 @@ func (c *updateCmd) checkGitDependencies(ctx context.Context) error {
 	return nil
 }
 
+func unverifiedDarError(dep *damlpackage.ParsedDarDependency, cause error) error {
+	return fmt.Errorf("git dependency %q: %w; run 'dpm install package' to fetch it again", gitparse.FormatGitYamlLine(dep.Git), cause)
+}
+
 func checkGitDependency(ctx context.Context, config *assistantconfig.Config, dep *damlpackage.ParsedDarDependency) error {
 	if dep.Git.Release {
 		if strings.TrimSpace(dep.Git.DarPath) == "" {
@@ -267,7 +272,10 @@ func checkGitDependency(ctx context.Context, config *assistantconfig.Config, dep
 				dep.Git.Ref,
 			)
 		}
-		if !gitpuller.DarIsCached(config, dep) {
+		if err := gitpuller.CheckCachedDar(config, dep); err != nil {
+			if errors.Is(err, gitpuller.ErrCachedDarUnverified) {
+				return unverifiedDarError(dep, err)
+			}
 			return fmt.Errorf(
 				"git release dependency %q is not installed; run 'dpm update'",
 				gitparse.FormatGitYamlLine(dep.Git),
@@ -280,7 +288,10 @@ func checkGitDependency(ctx context.Context, config *assistantconfig.Config, dep
 		return gitparse.GitMissingPinError(dep.Git)
 	}
 
-	if !gitpuller.DarIsCached(config, dep) {
+	if err := gitpuller.CheckCachedDar(config, dep); err != nil {
+		if errors.Is(err, gitpuller.ErrCachedDarUnverified) {
+			return unverifiedDarError(dep, err)
+		}
 		return fmt.Errorf(
 			"git dependency %q is not installed; run 'dpm install package' or 'dpm update'",
 			gitparse.FormatGitYamlLine(dep.Git),

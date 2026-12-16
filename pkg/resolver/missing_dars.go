@@ -69,6 +69,12 @@ func formatMissingDarsError(missing []*damlpackage.ParsedDarDependency) error {
 	))
 }
 
+// unverifiedGitDarError reports a cached git .dar that can't be trusted. Resolution
+// never fetches, so the fix is left to 'dpm install package'.
+func unverifiedGitDarError(dep *damlpackage.ParsedDarDependency, cause error) error {
+	return fmt.Errorf("%s: %w. Run 'dpm install package' to fetch it again", missingDarLabel(dep), cause)
+}
+
 func missingDarLabel(dep *damlpackage.ParsedDarDependency) string {
 	if dep != nil && dep.Scheme() == "git" {
 		return gitparse.FormatGitYamlLine(dep.Git)
