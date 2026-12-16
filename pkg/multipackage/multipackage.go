@@ -71,20 +71,12 @@ func ReadFromContents(contents []byte, absPath string) (*MultiPackage, error) {
 	var obj MultiPackage
 	var err error
 
-	// Match daml.yaml expansion, including rejecting undefined variables.
-	var undefinedVars []string
-	expanded := os.Expand(string(contents), func(key string) string {
-		value, ok := os.LookupEnv(key)
-		if !ok {
-			undefinedVars = append(undefinedVars, key)
-		}
-		return value
-	})
-	if len(undefinedVars) > 0 {
-		return nil, fmt.Errorf("environment variables used in multi-package.yaml are not set: %v", undefinedVars)
+	expanded, err := utils.ExpandEnv(contents, "multi-package.yaml")
+	if err != nil {
+		return nil, err
 	}
 
-	if err = yaml.UnmarshalWithOptions([]byte(expanded), &obj, yaml.Strict()); err != nil {
+	if err = yaml.UnmarshalWithOptions(expanded, &obj, yaml.Strict()); err != nil {
 		return nil, err
 	}
 
