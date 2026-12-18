@@ -2,6 +2,7 @@ package cacheprune
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -26,7 +27,11 @@ func TestPruneSdkComponents_KeepsCurrentProjectComponents(t *testing.T) {
 	project := t.TempDir()
 	write(t, filepath.Join(project, "daml.yaml"), "sdk-version: \"\"\nname: p\nversion: 1.0.0\ncomponents:\n  - shared:1.0.0\n")
 	t.Setenv(assistantconfig.DamlPackageEnvVar, project)
-	t.Setenv("DAML_MULTI_PACKAGE", "")
+	// t.Setenv registers the restore of the original value; then unset, since any present value counts as set
+	t.Setenv(assistantconfig.DamlMultiPackageEnvVar, "")
+	if err := os.Unsetenv(assistantconfig.DamlMultiPackageEnvVar); err != nil {
+		t.Fatal(err)
+	}
 
 	manifest, err := sdkmanifest.ReadSdkManifest(writeManifest(t))
 	if err != nil {

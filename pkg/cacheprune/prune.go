@@ -248,7 +248,7 @@ func (p *pruner) pruneAllRemaining() error {
 				return err
 			}
 			for _, ed := range editions {
-if ed.Name() == ".lock" {
+				if ed.Name() == ".lock" {
 					continue
 				}
 				edPath := filepath.Join(path, ed.Name())
