@@ -32,6 +32,22 @@ runs:
       run: |
         echo "${{ inputs.gh_token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
       shell: bash -euo pipefail -c "source nix.source && exec bash {0}"
+    - name: Authenticate to Google Cloud
+      id: auth
+      # https://github.com/google-github-actions/auth/tree/v3
+      uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
+      with:
+        token_format: access_token
+        workload_identity_provider: projects/794775982379/locations/global/workloadIdentityPools/github-actions/providers/da-provider
+        service_account: gh-da-dpm@da-images.iam.gserviceaccount.com
+
+    - name: Login to GAR
+      # https://github.com/docker/login-action/tree/v4
+      uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6
+      with:
+        registry: europe-docker.pkg.dev
+        username: oauth2accesstoken
+        password: ${{ steps.auth.outputs.access_token }}
     - name: dpm publish to ${{ inputs.repo }}
       run: |
         ref_name=${{ github.ref_name }}
@@ -42,19 +58,21 @@ runs:
           EXTRA_TAGS="$EXTRA_TAGS -t latest"
         fi
         
-        make publish-release-to-gar ASSISTANT_ARGS='--registry ${{ inputs.registry }}/${{ inputs.repo }} '"$EXTRA_TAGS"
+        echo "would have published to ${{ inputs.registry }}/${{ inputs.repo }} '"$EXTRA_TAGS"
+        # make publish-release-to-gar ASSISTANT_ARGS='--registry ${{ inputs.registry }}/${{ inputs.repo }} '"$EXTRA_TAGS"
+        # make publish-release-to-gar ASSISTANT_ARGS='--registry europe-docker.pkg.dev/da-images/public/${{ inputs.repo }} '"$EXTRA_TAGS"
       shell: bash -xeuo pipefail -c "source nix.source && exec bash {0}"
-    - uses: ./.github/actions/nsis
-      with:
-        bin-path: dist/windows/amd64/dpm.exe
-        out: dist/dpm-${DPM_BIN_VERSION}-windows-amd64.exe
-    - name: Create GitHub Release
-      env:
-        GH_TOKEN: ${{ inputs.gh_token }}
-      if: inputs.flags != '--snapshot'
-      run: |
-        gh release create ${{ github.ref_name }} \
-          dist/dpm-* \
-          --generate-notes \
-          --title ${{ github.ref_name }}
-      shell: bash -euo pipefail -c "source nix.source && exec bash {0}"
+#    - uses: ./.github/actions/nsis
+#      with:
+#        bin-path: dist/windows/amd64/dpm.exe
+#        out: dist/dpm-${DPM_BIN_VERSION}-windows-amd64.exe
+#    - name: Create GitHub Release
+#      env:
+#        GH_TOKEN: ${{ inputs.gh_token }}
+#      if: inputs.flags != '--snapshot'
+#      run: |
+#        gh release create ${{ github.ref_name }} \
+#          dist/dpm-* \
+#          --generate-notes \
+#          --title ${{ github.ref_name }}
+#      shell: bash -euo pipefail -c "source nix.source && exec bash {0}"
