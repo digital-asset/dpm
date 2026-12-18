@@ -17,7 +17,6 @@ import (
 )
 
 func Cmd(config *assistantconfig.Config) *cobra.Command {
-
 	cmd := &cobra.Command{
 		Use:   fmt.Sprintf("%s [version or tag]", string(builtincommand.Install)),
 		Short: "install project's dependencies or specific dpm-sdk version",

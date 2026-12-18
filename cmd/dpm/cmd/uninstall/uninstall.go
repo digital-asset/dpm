@@ -4,20 +4,21 @@
 package uninstall
 
 import (
+	"fmt"
+	"os"
+
 	"daml.com/x/assistant/pkg/assistantconfig"
 	"daml.com/x/assistant/pkg/builtincommand"
 	"daml.com/x/assistant/pkg/cacheprune"
 	"daml.com/x/assistant/pkg/sdkmanifest"
-	"fmt"
 	"github.com/Masterminds/semver/v3"
 	"github.com/spf13/cobra"
-	"os"
 )
 
 func Cmd(config *assistantconfig.Config) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   fmt.Sprintf("%s <version>", string(builtincommand.UnInstall)),
-		Short: "uninstall a dpm-sdk version",
+		Short: "uninstall a dpm-sdk version, including any components not used by other sdk versions",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) != 1 {
 				return fmt.Errorf("expected a single argument <dpm-sdk version>")
