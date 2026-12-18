@@ -97,8 +97,14 @@ func PruneSdkComponents(ctx context.Context, config *assistantconfig.Config, rem
 				return err
 			}
 			for _, d := range dirs {
-				if _, kept := keepSet[d]; !kept {
-					candidates = append(candidates, d)
+kept := false
+				for k := range keepSet {
+					if k == d || strings.HasPrefix(d, k+string(filepath.Separator)) {
+						kept = true
+						break
+					}
+				}
+				if !kept {
 				}
 			}
 		}
