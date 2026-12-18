@@ -118,7 +118,12 @@ func processDamlPackage(ctx context.Context, cmd *cobra.Command, config *assista
 		}
 	}
 
-	damlPackage, fetched, err := gitpuller.PrepareGitDependencies(ctx, config, damlPath)
+	var fetched int
+	err = utils.WithInstallLock(ctx, config.InstallLocalFilePath, func() error {
+		var err error
+		damlPackage, fetched, err = gitpuller.PrepareGitDependencies(ctx, config, damlPath)
+		return err
+	})
 	if err != nil {
 		return err
 	}
@@ -172,7 +177,18 @@ func installDars(ctx context.Context, config *assistantconfig.Config, dars []*da
 	return nil
 }
 
+// InstallDar installs the dar while holding the install lock, so that cache pruning can't remove
+// the oci-layout blobs or git/dar files it is using.
 func InstallDar(ctx context.Context, config *assistantconfig.Config, dar *damlpackage.ParsedDarDependency) (updatedDar *damlpackage.ParsedDarDependency, version string, err error) {
+	err = utils.WithInstallLock(ctx, config.InstallLocalFilePath, func() error {
+		var err error
+		updatedDar, version, err = installDar(ctx, config, dar)
+		return err
+	})
+	return updatedDar, version, err
+}
+
+func installDar(ctx context.Context, config *assistantconfig.Config, dar *damlpackage.ParsedDarDependency) (updatedDar *damlpackage.ParsedDarDependency, version string, err error) {
 	if dar.Scheme() == "git" {
 		updatedDar, err = installGitDar(ctx, config, dar)
 		return updatedDar, "", err
