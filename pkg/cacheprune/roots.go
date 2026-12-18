@@ -153,7 +153,7 @@ func projectKeepPaths(config *assistantconfig.Config) ([]string, error) {
 
 	var dirs []string
 	for _, c := range comps {
-		d, err := componentDirs(config, c)
+		d, err := componentKeepDirs(config, c)
 		if err != nil {
 			return nil, fmt.Errorf("not removing components: %w", err)
 		}
@@ -193,7 +193,7 @@ func KeepPaths(config *assistantconfig.Config) ([]string, error) {
 				comps = append(comps, manifest.Spec.Assistant)
 			}
 			for _, c := range comps {
-				dirs, err := componentDirs(config, c)
+				dirs, err := componentKeepDirs(config, c)
 				if err != nil {
 					return nil, fmt.Errorf("not pruning, because installed sdk manifest %q: %w", p, err)
 				}
@@ -207,6 +207,19 @@ func KeepPaths(config *assistantconfig.Config) ([]string, error) {
 // componentDirs mirrors where the assembler installs a component (see Assembler.handleOCI / installUriComp / legacyUriComponentLookup).
 // It fails, rather than guessing, if the component's location can't be determined.
 func componentDirs(config *assistantconfig.Config, comp *sdkmanifest.Component) ([]string, error) {
+	dirs, _, err := componentPaths(config, comp)
+	return dirs, err
+}
+
+// componentKeepDirs is like componentDirs, but also returns the dirs to conservatively retain when a
+// component's exact version dir can't be determined (a digest uri with no cache-index entry).
+// In that case every cached version of the component is kept.
+func componentKeepDirs(config *assistantconfig.Config, comp *sdkmanifest.Component) ([]string, error) {
+	dirs, orphan, err := componentPaths(config, comp)
+	return append(dirs, orphan...), err
+}
+
+func componentPaths(config *assistantconfig.Config, comp *sdkmanifest.Component) (dirs, orphanKeep []string, err error) {
 	base := filepath.Join(config.CachePath, "components")
 	dir := func(name, tag string) string {
 		return filepath.Join(base, utils.UrlToFilePath(name), tag)
@@ -214,28 +227,29 @@ func componentDirs(config *assistantconfig.Config, comp *sdkmanifest.Component) 
 
 	switch {
 	case comp.LocalPath != nil:
-		return nil, nil
+		return nil, nil, nil
 	case comp.Uri != nil:
 		ref, err := registry.ParseReference(strings.TrimPrefix(*comp.Uri, "oci://"))
 		if err != nil {
-			return nil, fmt.Errorf("component %q has an invalid uri %q: %w", comp.Name, *comp.Uri, err)
+			return nil, nil, fmt.Errorf("component %q has an invalid uri %q: %w", comp.Name, *comp.Uri, err)
 		}
 		if d, err := ref.Digest(); err == nil {
 			_, version, ok, err := config.CacheIndex.Get(d.String())
 			if err != nil {
-				return nil, fmt.Errorf("component %q: reading cache index: %w", comp.Name, err)
+				return nil, nil, fmt.Errorf("component %q: reading cache index: %w", comp.Name, err)
 			}
 			if !ok {
-				return nil, nil // never installed, so there's nothing in the cache to keep
+				// the manifest still references it but the index doesn't know which version dir that is
+				return nil, []string{dir(comp.Name, "")}, nil
 			}
-			return []string{dir(comp.Name, version)}, nil
+			return []string{dir(comp.Name, version)}, nil, nil
 		}
 		// legacy uri without a digest
-		return []string{dir(ref.Registry+"/"+ref.Repository, ref.Reference)}, nil
+		return []string{dir(ref.Registry+"/"+ref.Repository, ref.Reference)}, nil, nil
 	case comp.Version != nil:
-		return []string{dir(comp.Name, comp.Version.Value().String())}, nil
+		return []string{dir(comp.Name, comp.Version.Value().String())}, nil, nil
 	}
-	return nil, nil
+	return nil, nil, nil
 }
 
 // dpmBinaryDirs returns the cache/components/dpm/<version> dir(s) of the dpm that's running and of the
