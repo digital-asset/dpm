@@ -164,6 +164,7 @@ jobs:
       - linux
       - osx
     permissions:
+      id-token: write
       contents: write
       packages: write
     if: >
