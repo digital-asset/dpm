@@ -34,6 +34,7 @@ runs:
       shell: bash -euo pipefail -c "source nix.source && exec bash {0}"
     - name: Authenticate to Google Cloud
       id: auth
+      if: inputs.flags != '--snapshot'
       # https://github.com/google-github-actions/auth/tree/v3
       uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
       with:
@@ -44,6 +45,7 @@ runs:
     - name: Login to GAR
       # https://github.com/docker/login-action/tree/v4
       uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6
+      if: inputs.flags != '--snapshot'
       with:
         registry: europe-docker.pkg.dev
         username: oauth2accesstoken
