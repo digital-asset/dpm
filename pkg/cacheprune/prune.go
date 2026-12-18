@@ -290,6 +290,9 @@ func (p *pruner) remove(path string, kind Kind) error {
 	if !within(p.cache, path) || path == p.cache {
 		return fmt.Errorf("refusing to remove %q: not inside the cache %q", path, p.cache)
 	}
+	if err := p.checkParentInsideCache(path); err != nil {
+		return err
+	}
 	size, err := sizeOf(path)
 	if err != nil {
 		return err
@@ -355,6 +358,25 @@ func sizeOf(path string) (int64, error) {
 		return nil
 	})
 	return total, err
+}
+
+// checkParentInsideCache ensures path's parent resolves (through any symlinked ancestors) to a location
+// inside the real cache dir. path itself may be a symlink: removing it only unlinks it.
+func (p *pruner) checkParentInsideCache(path string) error {
+	parent, err := filepath.EvalSymlinks(filepath.Dir(path))
+	if os.IsNotExist(err) {
+		return nil // nothing to remove through a missing parent
+	} else if err != nil {
+		return err
+	}
+	root, err := filepath.EvalSymlinks(p.cache)
+	if err != nil {
+		return err
+	}
+	if !within(root, parent) {
+		return fmt.Errorf("refusing to remove %q: parent resolves outside the cache", path)
+	}
+	return nil
 }
 
 // readDir lists dir only if it is a real directory inside the cache. It refuses symlinks

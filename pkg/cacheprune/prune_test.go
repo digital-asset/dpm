@@ -242,3 +242,19 @@ func TestRemoveDirs(t *testing.T) {
 		t.Error("the cache root itself must be refused")
 	}
 }
+
+func TestRemoveDirs_RejectsSymlinkedParent(t *testing.T) {
+	c := t.TempDir()
+	outside := t.TempDir()
+	write(t, filepath.Join(outside, "comp", "1.0.0", "precious"), "keep me")
+	if err := os.Symlink(outside, filepath.Join(c, "components")); err != nil {
+		t.Skip("symlinks unsupported")
+	}
+	target := filepath.Join(c, "components", "comp", "1.0.0")
+	if _, err := RemoveDirs(c, []string{target}, KindComponent); err == nil {
+		t.Fatal("expected error for symlinked parent")
+	}
+	if !exists(filepath.Join(outside, "comp", "1.0.0", "precious")) {
+		t.Fatal("removal followed a symlink out of the cache")
+	}
+}
