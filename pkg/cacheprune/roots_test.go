@@ -60,3 +60,11 @@ spec:
 `)
 	return p
 }
+
+func TestComponentDirs_MalformedUriIsAnError(t *testing.T) {
+	config := &assistantconfig.Config{CachePath: t.TempDir()}
+	uri := "oci://not a valid reference"
+	if _, err := componentDirs(config, &sdkmanifest.Component{Name: "x", Uri: &uri}); err == nil {
+		t.Fatal("expected error for malformed uri")
+	}
+}
