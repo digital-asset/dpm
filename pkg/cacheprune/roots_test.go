@@ -3,6 +3,7 @@ package cacheprune
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"daml.com/x/assistant/pkg/assistantconfig"
@@ -66,5 +67,43 @@ func TestComponentDirs_MalformedUriIsAnError(t *testing.T) {
 	uri := "oci://not a valid reference"
 	if _, err := componentDirs(config, &sdkmanifest.Component{Name: "x", Uri: &uri}); err == nil {
 		t.Fatal("expected error for malformed uri")
+	}
+}
+
+func TestKeepPaths_RetainsComponentWithMissingIndexEntry(t *testing.T) {
+	home := t.TempDir()
+	cache := filepath.Join(home, "cache")
+	config := &assistantconfig.Config{
+		CachePath:                 cache,
+		DamlHomePath:              home,
+		InstalledSdkManifestsPath: filepath.Join(home, "sdk"),
+		CacheIndex:                &cacheindex.CacheIndex{AbsolutePath: filepath.Join(cache, "index.json")},
+	}
+	digest := "sha256:" + strings.Repeat("a", 64)
+	write(t, filepath.Join(config.InstalledSdkManifestsPath, "open-source", "1.0.0.yaml"), `apiVersion: digitalasset.com/v1
+kind: SdkManifest
+metadata:
+  name: x
+spec:
+  version: 1.0.0
+  edition: open-source
+  components:
+    orphan:
+      uri: oci://example.com/org/orphan@`+digest+"\n")
+	write(t, filepath.Join(cache, "components", "orphan", "1.0.0", "f"), "x")
+	write(t, filepath.Join(cache, "components", "other", "1.0.0", "f"), "x")
+
+	keep, err := KeepPaths(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Prune(Options{CachePath: cache, KeepPaths: keep, Components: true}); err != nil {
+		t.Fatal(err)
+	}
+	if !exists(filepath.Join(cache, "components", "orphan", "1.0.0", "f")) {
+		t.Fatal("component referenced by an installed sdk was pruned")
+	}
+	if exists(filepath.Join(cache, "components", "other")) {
+		t.Fatal("unreferenced component should have been pruned")
 	}
 }
