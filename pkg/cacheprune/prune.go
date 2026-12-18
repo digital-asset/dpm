@@ -164,7 +164,7 @@ type pruner struct {
 // pruneTree deletes everything under root except the keep paths and the dirs leading to them.
 // This works regardless of how deep component dirs are nested (cache/components/<url path>/<version>).
 func (p *pruner) pruneTree(root string, kind Kind) error {
-	entries, err := os.ReadDir(root)
+	entries, err := p.readDir(root)
 	if os.IsNotExist(err) {
 		return nil
 	} else if err != nil {
@@ -193,7 +193,7 @@ func (p *pruner) pruneTree(root string, kind Kind) error {
 func (p *pruner) pruneOciLayers() error {
 	layout := filepath.Join(p.cache, ociLayoutDir)
 	blobs := filepath.Join(layout, "blobs")
-	algs, err := os.ReadDir(blobs) // e.g. blobs/sha256
+	algs, err := p.readDir(blobs) // e.g. blobs/sha256
 	if os.IsNotExist(err) {
 		return nil
 	} else if err != nil {
@@ -207,7 +207,7 @@ func (p *pruner) pruneOciLayers() error {
 			}
 			continue
 		}
-		layers, err := os.ReadDir(algPath)
+		layers, err := p.readDir(algPath)
 		if err != nil {
 			return err
 		}
@@ -233,7 +233,7 @@ func (p *pruner) pruneOciLayers() error {
 // installed-SDK manifests (edition dirs are kept), and any unknown top-level entries.
 // cache/index.json and cache/oci-layout are left in place (the caller reconciles index.json).
 func (p *pruner) pruneAllRemaining() error {
-	entries, err := os.ReadDir(p.cache)
+	entries, err := p.readDir(p.cache)
 	if err != nil {
 		return err
 	}
@@ -243,7 +243,7 @@ func (p *pruner) pruneAllRemaining() error {
 		case ociLayoutDir, cacheIndexFile, componentsDir, darsDir, gitDir:
 			continue // handled above, or must stay
 		case sdkDir:
-			editions, err := os.ReadDir(path)
+			editions, err := p.readDir(path)
 			if err != nil {
 				return err
 			}
@@ -255,7 +255,7 @@ func (p *pruner) pruneAllRemaining() error {
 					}
 					continue
 				}
-				manifests, err := os.ReadDir(edPath)
+				manifests, err := p.readDir(edPath)
 				if err != nil {
 					return err
 				}
@@ -352,4 +352,28 @@ func sizeOf(path string) (int64, error) {
 		return nil
 	})
 	return total, err
+}
+
+// readDir lists dir only if it is a real directory inside the cache. It refuses symlinks
+// (including symlinked ancestors), so pruning can never enumerate or delete outside the cache.
+func (p *pruner) readDir(dir string) ([]os.DirEntry, error) {
+	fi, err := os.Lstat(dir)
+	if err != nil {
+		return nil, err // callers keep their os.IsNotExist handling
+	}
+	if fi.Mode()&fs.ModeSymlink != 0 || !fi.IsDir() {
+		return nil, fmt.Errorf("refusing to prune %q: not a regular directory (symlink?)", dir)
+	}
+	resolved, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return nil, err
+	}
+	root, err := filepath.EvalSymlinks(p.cache)
+	if err != nil {
+		return nil, err
+	}
+	if !within(root, resolved) {
+		return nil, fmt.Errorf("refusing to prune %q: resolves outside the cache", dir)
+	}
+	return os.ReadDir(dir)
 }

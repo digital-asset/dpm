@@ -196,6 +196,30 @@ func TestPrune_DoesNotFollowSymlinks(t *testing.T) {
 	}
 }
 
+func TestPrune_RejectsSymlinkedRoots(t *testing.T) {
+	for _, root := range []string{"components", "dars", "git"} {
+		for _, opts := range []Options{{Components: true, Dars: true}, {All: true}} {
+			c := t.TempDir()
+			outside := t.TempDir()
+			write(t, filepath.Join(outside, "precious"), "keep me")
+			link := filepath.Join(c, root)
+			if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(outside, link); err != nil {
+				t.Skip("symlinks unsupported")
+			}
+			opts.CachePath = c
+			if _, err := Prune(opts); err == nil {
+				t.Fatalf("%s: expected error for symlinked root", root)
+			}
+			if !exists(filepath.Join(outside, "precious")) {
+				t.Fatalf("%s: pruning followed a symlinked root out of the cache", root)
+			}
+		}
+	}
+}
+
 func TestRemoveDirs(t *testing.T) {
 	c := fixture(t)
 	res, err := RemoveDirs(c, []string{
