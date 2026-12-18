@@ -241,11 +241,11 @@ func dpmBinaryDirs(config *assistantconfig.Config) ([]string, error) {
 
 	var dirs []string
 	for _, b := range bins {
-		real, err := filepath.EvalSymlinks(b)
+		realPath, err := filepath.EvalSymlinks(b)
 		if err != nil {
 			continue
 		}
-		rel, err := filepath.Rel(cacheReal, filepath.Dir(real))
+		rel, err := filepath.Rel(cacheReal, filepath.Dir(realPath))
 		if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
 			continue // e.g. a locally built dpm outside the cache
 		}
