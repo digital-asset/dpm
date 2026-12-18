@@ -58,21 +58,23 @@ runs:
           EXTRA_TAGS="$EXTRA_TAGS -t latest"
         fi
         
-        echo "would have published to ${{ inputs.registry }}/${{ inputs.repo }} '"$EXTRA_TAGS"
-        # make publish-release-to-gar ASSISTANT_ARGS='--registry ${{ inputs.registry }}/${{ inputs.repo }} '"$EXTRA_TAGS"
-        # make publish-release-to-gar ASSISTANT_ARGS='--registry europe-docker.pkg.dev/da-images/public/${{ inputs.repo }} '"$EXTRA_TAGS"
+        # publish to ghcr
+        make publish-release-to-gar ASSISTANT_ARGS='--registry ${{ inputs.registry }}/${{ inputs.repo }} '"$EXTRA_TAGS"
+        
+        # publish to gar
+        make publish-release-to-gar ASSISTANT_ARGS='--registry europe-docker.pkg.dev/da-images/public/${{ inputs.repo }} '"$EXTRA_TAGS"
       shell: bash -xeuo pipefail -c "source nix.source && exec bash {0}"
-#    - uses: ./.github/actions/nsis
-#      with:
-#        bin-path: dist/windows/amd64/dpm.exe
-#        out: dist/dpm-${DPM_BIN_VERSION}-windows-amd64.exe
-#    - name: Create GitHub Release
-#      env:
-#        GH_TOKEN: ${{ inputs.gh_token }}
-#      if: inputs.flags != '--snapshot'
-#      run: |
-#        gh release create ${{ github.ref_name }} \
-#          dist/dpm-* \
-#          --generate-notes \
-#          --title ${{ github.ref_name }}
-#      shell: bash -euo pipefail -c "source nix.source && exec bash {0}"
+    - uses: ./.github/actions/nsis
+      with:
+        bin-path: dist/windows/amd64/dpm.exe
+        out: dist/dpm-${DPM_BIN_VERSION}-windows-amd64.exe
+    - name: Create GitHub Release
+      env:
+        GH_TOKEN: ${{ inputs.gh_token }}
+      if: inputs.flags != '--snapshot'
+      run: |
+        gh release create ${{ github.ref_name }} \
+          dist/dpm-* \
+          --generate-notes \
+          --title ${{ github.ref_name }}
+      shell: bash -euo pipefail -c "source nix.source && exec bash {0}"
