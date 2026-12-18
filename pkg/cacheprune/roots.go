@@ -14,6 +14,8 @@ import (
 
 	"daml.com/x/assistant/pkg/assistantconfig"
 	"daml.com/x/assistant/pkg/cacheindex"
+	"daml.com/x/assistant/pkg/damlpackage"
+	"daml.com/x/assistant/pkg/multipackage"
 	"daml.com/x/assistant/pkg/sdkmanifest"
 	"daml.com/x/assistant/pkg/utils"
 	"github.com/samber/lo"
@@ -68,6 +70,8 @@ func Run(ctx context.Context, config *assistantconfig.Config, mode Mode) (*Resul
 // PruneSdkComponents removes the components that `removed` (an SDK whose manifest has just been deleted)
 // referenced and that no remaining installed SDK references. It deliberately leaves other cached content
 // alone, since components installed for projects (daml.yaml) aren't tracked by any SDK manifest.
+// Components used by the project in the current working directory are kept too, since they share
+// cache/components/<name>/<version> with the SDK's. Other projects can restore theirs with `dpm install`.
 func PruneSdkComponents(ctx context.Context, config *assistantconfig.Config, removed *sdkmanifest.SdkManifest) (*Result, error) {
 	var res *Result
 	err := utils.WithInstallLock(ctx, config.InstallLocalFilePath, func() error {
@@ -75,6 +79,11 @@ func PruneSdkComponents(ctx context.Context, config *assistantconfig.Config, rem
 		if err != nil {
 			return err
 		}
+		projectKeep, err := projectKeepPaths(config)
+		if err != nil {
+			return err
+		}
+		keep = append(keep, projectKeep...)
 		keepSet := lo.SliceToMap(keep, func(k string) (string, struct{}) { return k, struct{}{} })
 
 		comps := lo.Values(removed.Spec.Components)
@@ -97,6 +106,52 @@ func PruneSdkComponents(ctx context.Context, config *assistantconfig.Config, rem
 		return reconcileIndex(config)
 	})
 	return res, err
+}
+
+// projectKeepPaths returns the component dirs referenced by the daml.yaml and multi-package.yaml
+// (including all of its packages) found from the current working directory.
+func projectKeepPaths(config *assistantconfig.Config) ([]string, error) {
+	var comps []*sdkmanifest.Component
+	addPackage := func(path string) error {
+		pkg, err := damlpackage.Read(path)
+		if err != nil {
+			return fmt.Errorf("not removing components, because project file %q can't be read: %w", path, err)
+		}
+		comps = append(comps, lo.Values(pkg.Components)...)
+		return nil
+	}
+
+	multiPath, hasMulti, err := assistantconfig.GetMultiPackageAbsolutePath()
+	if err != nil {
+		return nil, err
+	}
+	if hasMulti {
+		multi, err := multipackage.Read(multiPath)
+		if err != nil {
+			return nil, fmt.Errorf("not removing components, because project file %q can't be read: %w", multiPath, err)
+		}
+		comps = append(comps, lo.Values(multi.Components)...)
+		for _, p := range multi.AbsolutePackages() {
+			if err := addPackage(filepath.Join(p, assistantconfig.DamlPackageFilename)); err != nil {
+				return nil, err
+			}
+		}
+	}
+	pkgPath, hasPkg, err := assistantconfig.GetDamlPackageAbsolutePath()
+	if err != nil {
+		return nil, err
+	}
+	if hasPkg {
+		if err := addPackage(pkgPath); err != nil {
+			return nil, err
+		}
+	}
+
+	var dirs []string
+	for _, c := range comps {
+		dirs = append(dirs, componentDirs(config, c)...)
+	}
+	return dirs, nil
 }
 
 // KeepPaths returns the component dirs that must survive a prune: every component referenced by

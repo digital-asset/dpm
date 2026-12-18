@@ -1,0 +1,62 @@
+package cacheprune
+
+import (
+	"context"
+	"path/filepath"
+	"testing"
+
+	"daml.com/x/assistant/pkg/assistantconfig"
+	"daml.com/x/assistant/pkg/cacheindex"
+	"daml.com/x/assistant/pkg/sdkmanifest"
+)
+
+func TestPruneSdkComponents_KeepsCurrentProjectComponents(t *testing.T) {
+	home := t.TempDir()
+	cache := filepath.Join(home, "cache")
+	config := &assistantconfig.Config{
+		CachePath:            cache,
+		DamlHomePath:         home,
+		InstallLocalFilePath: filepath.Join(home, "install.lock"),
+		CacheIndex:           &cacheindex.CacheIndex{AbsolutePath: filepath.Join(cache, "index.json")},
+	}
+	write(t, filepath.Join(cache, "components", "shared", "1.0.0", "f"), "x")
+	write(t, filepath.Join(cache, "components", "sdkonly", "1.0.0", "f"), "x")
+
+	project := t.TempDir()
+	write(t, filepath.Join(project, "daml.yaml"), "sdk-version: \"\"\nname: p\nversion: 1.0.0\ncomponents:\n  - shared:1.0.0\n")
+	t.Setenv(assistantconfig.DamlPackageEnvVar, project)
+	t.Setenv("DAML_MULTI_PACKAGE", "")
+
+	manifest, err := sdkmanifest.ReadSdkManifest(writeManifest(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := PruneSdkComponents(context.Background(), config, manifest); err != nil {
+		t.Fatal(err)
+	}
+	if !exists(filepath.Join(cache, "components", "shared", "1.0.0")) {
+		t.Fatal("component used by the current project was removed")
+	}
+	if exists(filepath.Join(cache, "components", "sdkonly", "1.0.0")) {
+		t.Fatal("sdk-only component should have been removed")
+	}
+}
+
+func writeManifest(t *testing.T) string {
+	p := filepath.Join(t.TempDir(), "1.0.0.yaml")
+	write(t, p, `apiVersion: digitalasset.com/v1
+kind: SdkManifest
+metadata:
+  name: x
+  version: 1.0.0
+spec:
+  version: 1.0.0
+  edition: open-source
+  components:
+    shared:
+      version: 1.0.0
+    sdkonly:
+      version: 1.0.0
+`)
+	return p
+}

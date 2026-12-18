@@ -7,7 +7,7 @@ Unreleased Changes since last tagged release (1.1.5)
 
 ## Additions
 Various commands added to clean up DPM related cache directories
-- `dpm uninstall <version>` now also removes that SDK's components from the cache, unless another installed SDK still uses them.
+- `dpm uninstall <version>` now also removes that SDK's components from the cache, unless another installed SDK, or the project in the current directory, still uses them. Other projects can restore theirs by running `dpm install`.
 - `dpm cache prune-all` removes everything in the cache directory except dpm itself
 - `dpm cache prune-non-sdk` removes cached content that is no longer needed: raw OCI layers (the extracted copies are what dpm uses) and components not referenced by any installed SDK.  Additional sub-options include 
   - --dars to also remove cached dars, 
