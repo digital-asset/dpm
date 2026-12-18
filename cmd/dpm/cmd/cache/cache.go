@@ -19,15 +19,33 @@ func Cmd(config *assistantconfig.Config) *cobra.Command {
 		Short: "manage dpm's local cache",
 	}
 	cmd.AddCommand(pruneCmd(config))
+	cmd.AddCommand(pruneNonSdkCmd(config))
 	return cmd
 }
 
 func pruneCmd(config *assistantconfig.Config) *cobra.Command {
+	var dryRun bool
+	cmd := &cobra.Command{
+		Use:   "prune-all",
+		Short: "remove everything in the cache directory except dpm itself",
+		Long: `Removes everything in the cache directory except dpm itself. This includes all installed SDKs, components, dars and OCI layers.
+Use --dry-run to see what would be removed.`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cmd.SilenceUsage = true
+			return RunPrune(cmd, config, cacheprune.Mode{All: true, DryRun: dryRun})
+		},
+	}
+	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "only print what would be removed")
+	return cmd
+}
+
+func pruneNonSdkCmd(config *assistantconfig.Config) *cobra.Command {
 	var dryRun, dars, all bool
 
 	cmd := &cobra.Command{
-		Use:   "prune",
-		Short: "remove cached content that is no longer needed",
+		Use:   "prune-non-sdk",
+		Short: "remove cached content that is no longer referenced by installed SDK versions",
 		Long: `Removes cached content that is no longer needed:
 
   - raw OCI layers in the oci-layout cache (the extracted copies are what dpm actually uses)
@@ -56,7 +74,7 @@ Components and dars that your projects depend on are not tracked by SDK manifest
 	return cmd
 }
 
-// RunPrune prunes the cache and reports what was removed. Also used by `dpm install --prune-all`.
+// RunPrune prunes the cache and reports what was removed
 func RunPrune(cmd *cobra.Command, config *assistantconfig.Config, mode cacheprune.Mode) error {
 	res, err := cacheprune.Run(cmd.Context(), config, mode)
 	if err != nil {
