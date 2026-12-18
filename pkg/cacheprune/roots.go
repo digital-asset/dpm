@@ -158,7 +158,6 @@ func componentDirs(config *assistantconfig.Config, comp *sdkmanifest.Component) 
 			}
 			return nil
 		}
-		// legacy uri without a digest
 		return []string{dir(ref.Registry+"/"+ref.Repository, ref.Reference)}
 	case comp.Version != nil:
 		return []string{dir(comp.Name, comp.Version.Value().String())}
