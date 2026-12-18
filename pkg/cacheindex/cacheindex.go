@@ -51,6 +51,13 @@ func (c *CacheIndex) Store(d digest.Digest, name, version string) error {
 
 // Retain removes the entries for which keep returns false.
 func (c *CacheIndex) Retain(keep func(digest string, component CacheIndexComponent) bool) error {
+	// Lstat so a symlinked index is rejected rather than read/overwritten through the link
+	if fi, err := os.Lstat(c.AbsolutePath); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("refusing to modify %q: cache index is a symlink", c.AbsolutePath)
+	} else if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+
 	if err := c.Init(); err != nil {
 		return err
 	}
